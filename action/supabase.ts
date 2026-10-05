@@ -4,6 +4,7 @@ import { after } from "next/server";
 import {
   Availability,
   AvailabilityTemplate,
+  DayAvailability,
   RoleName,
   User,
   Week,
@@ -559,6 +560,68 @@ async function updateAvailability(availability: Availability) {
   }
 
   return data as Availability[];
+}
+
+/**
+ * Admin override of a single day in a student's submitted availability. Unlike
+ * `updateAvailability` (which binds the row to the caller), this addresses
+ * another user's row by email — so it is admin-only. Only the one day column is
+ * touched; `day` is validated against the known columns so an arbitrary field
+ * can never be written. The student is notified of the change, same as a
+ * self-edit.
+ */
+async function adminOverwriteDayAvailability(
+  email: string,
+  weekId: string,
+  day: (typeof DAY_KEYS)[number],
+  value: DayAvailability,
+) {
+  await requireAdmin();
+
+  if (!DAY_KEYS.includes(day)) {
+    throw new Error("Invalid day.");
+  }
+  const validValues: DayAvailability[] = ["not_available", "morning", "afternoon", "whole_day"];
+  if (!validValues.includes(value)) {
+    throw new Error("Invalid availability value.");
+  }
+
+  const { data: oldRow } = await supabaseAdmin
+    .from("Availability")
+    .select("*")
+    .eq("week_id", weekId)
+    .eq("email", email)
+    .maybeSingle();
+
+  if (!oldRow) {
+    console.error("No availability row to overwrite for", email, weekId);
+    return null;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("Availability")
+    .update({ [day]: value })
+    .eq("week_id", weekId)
+    .eq("email", email)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error("Error overwriting day availability:", error);
+    return null;
+  }
+
+  const old = oldRow as Availability;
+  if (old[day] !== value) {
+    await supabaseAdmin.from("notifications").insert({
+      email,
+      week_id: weekId,
+      week_number: old.week_number,
+      changes: [{ field: day, from: String(old[day]), to: value }],
+    });
+  }
+
+  return data as Availability;
 }
 
 async function getMyAvailability() {
@@ -1130,6 +1193,7 @@ export {
   upsertWeeks,
   insertAvailability,
   updateAvailability,
+  adminOverwriteDayAvailability,
   getMyAvailability,
   deleteWeek,
   getAllUsers,

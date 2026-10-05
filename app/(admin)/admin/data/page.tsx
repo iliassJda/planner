@@ -250,6 +250,14 @@ export default function DataPage() {
     }
   };
 
+  const handleDayOverwritten = (updated: Availability) => {
+    setAvailabilityData((prev) =>
+      prev.map((a) =>
+        a.email === updated.email && a.week_id === updated.week_id ? updated : a,
+      ),
+    );
+  };
+
   useEffect(() => {
     fetchData();
   }, []);
@@ -400,6 +408,7 @@ export default function DataPage() {
         users={users}
         weeks={weeks}
         comments={comments}
+        onDayOverwritten={handleDayOverwritten}
       />
     </div>
   );
