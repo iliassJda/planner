@@ -39,6 +39,7 @@ import {
   insertAvailability,
   updateAvailability,
   getMyAvailability,
+  getMyAccessibleWeekIds,
   getMyAvailabilityTemplate,
   saveAvailabilityTemplate,
 } from "@/action/supabase";
@@ -106,6 +107,8 @@ export default function Dashboard() {
   const [weekHours, setWeekHours] = useState<Record<string, number>>({});
   const [activeWeeks, setActiveWeeks] = useState<Week[]>([]);
   const [allWeeks, setAllWeeks] = useState<Week[]>([]);
+  // Weeks individually reopened for this student (globally closed, but open to them).
+  const [accessibleWeekIds, setAccessibleWeekIds] = useState<Set<string>>(new Set());
   const [weekComments, setWeekComments] = useState<Record<string, string>>({});
   const [submittedWeeks, setSubmittedWeeks] = useState<Set<string>>(new Set());
   const [currentAvailability, setCurrentAvailability] = useState<Availability[]>([]);
@@ -125,14 +128,16 @@ export default function Dashboard() {
   const fetchData = async () => {
     const availabilityData = await getMyAvailability();
     const weeksData = await getAllWeeks();
+    const accessIds = new Set(await getMyAccessibleWeekIds());
     const activeWeeksData: Week[] = weeksData
       .filter((week) => !availabilityData.some((a) => a.week_id === week.id))
-      .filter((week) => week.is_active === true)
+      .filter((week) => week.is_active === true || accessIds.has(week.id))
       .sort((a, b) => a.week_number - b.week_number);
 
     setCurrentAvailability(availabilityData);
     setActiveWeeks(activeWeeksData);
     setAllWeeks(weeksData);
+    setAccessibleWeekIds(accessIds);
     setLoading(false);
   };
 
@@ -155,7 +160,7 @@ export default function Dashboard() {
   };
 
   const isWeekActive = (weekId: string) =>
-    allWeeks.find((w) => w.id === weekId)?.is_active !== false;
+    allWeeks.find((w) => w.id === weekId)?.is_active !== false || accessibleWeekIds.has(weekId);
 
   useEffect(() => {
     fetchData();

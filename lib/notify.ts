@@ -115,6 +115,61 @@ export async function notifyNewTicket(input: NewTicketInput): Promise<void> {
 	}
 }
 
+type WeekOpenedInput = {
+	email: string;
+	weekId: string;
+	weekLabel: string;
+};
+
+/**
+ * Tell a student a closed week has been individually reopened for them so they
+ * can submit or edit their availability. Fails soft, same as the others.
+ */
+export async function notifyWeekOpened(input: WeekOpenedInput): Promise<void> {
+	const apiKey = process.env.RESEND_API_KEY;
+	const from = process.env.SUPPORT_FROM_EMAIL;
+
+	if (!apiKey) {
+		console.warn("[notify] RESEND_API_KEY is not set — skipping week-opened notification.");
+		return;
+	}
+	if (!from) {
+		console.warn("[notify] SUPPORT_FROM_EMAIL is not set — skipping week-opened notification.");
+		return;
+	}
+
+	const dashboardUrl = `${appUrl()}/dashboard`;
+
+	const text = [
+		`${input.weekLabel} has been opened for you to submit your availability.`,
+		"",
+		"Fill it in here:",
+		dashboardUrl,
+	].join("\n");
+
+	const html = [
+		`<p><strong>${escapeHtml(input.weekLabel)}</strong> has been opened for you to submit your availability.</p>`,
+		`<p>Fill it in here:</p>`,
+		`<p><a href="${dashboardUrl}">Open your dashboard</a></p>`,
+	].join("");
+
+	try {
+		const { error } = await new Resend(apiKey).emails.send({
+			from,
+			to: [input.email],
+			subject: `[Planner] ${input.weekLabel} is open for you`,
+			text,
+			html,
+		});
+
+		if (error) {
+			console.error("[notify] Resend rejected the week-opened notification:", error);
+		}
+	} catch (e) {
+		console.error("[notify] Could not send week-opened notification:", e);
+	}
+}
+
 type TemplateAppliedInput = {
 	email: string;
 	weekId: string;

@@ -15,7 +15,7 @@ import {
 import { supabaseAdmin } from "@/utils/supabase/admin";
 import { getCurrentUser, requireUser, requireAdmin } from "@/lib/auth-guards";
 import { startOfQuotaDay, nextQuotaReset } from "@/help_functions";
-import { notifyTemplateApplied } from "@/lib/notify";
+import { notifyTemplateApplied, notifyWeekOpened } from "@/lib/notify";
 
 // Role validation moved to lib/auth-guards.ts alongside session resolution.
 
@@ -428,12 +428,36 @@ async function isWeekActive(weekId: string): Promise<boolean> {
   return data.is_active === true;
 }
 
+/** Whether `email` has been individually granted access to an otherwise-closed week. */
+async function hasWeekAccess(weekId: string, email: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("WeekAccess")
+    .select("email")
+    .eq("week_id", weekId)
+    .eq("email", email)
+    .maybeSingle();
+
+  if (error || !data) return false;
+  return true;
+}
+
+/**
+ * Whether a week accepts submissions *from this specific user*: either it is
+ * globally active, or the user has been individually granted access. This is
+ * the gate every availability write must pass, replacing the global-only
+ * `isWeekActive` so a manager can reopen a closed week for a few people.
+ */
+async function isWeekOpenForUser(weekId: string, email: string): Promise<boolean> {
+  if (await isWeekActive(weekId)) return true;
+  return hasWeekAccess(weekId, email);
+}
+
 async function insertAvailability(availability: Availability) {
   const { email } = await requireUser();
   // Bind the row to the caller rather than to the client-supplied email.
   const record: Availability = { ...availability, email };
 
-  if (!(await isWeekActive(record.week_id))) {
+  if (!(await isWeekOpenForUser(record.week_id, email))) {
     throw new Error("This week is no longer accepting availability submissions.");
   }
 
@@ -508,7 +532,7 @@ async function updateAvailability(availability: Availability) {
   // client and must never be trusted to address someone else's availability.
   const record: Availability = { ...availability, email };
 
-  if (!(await isWeekActive(record.week_id))) {
+  if (!(await isWeekOpenForUser(record.week_id, email))) {
     throw new Error("This week has been closed and can no longer be edited.");
   }
 
@@ -622,6 +646,120 @@ async function adminOverwriteDayAvailability(
   }
 
   return data as Availability;
+}
+
+/**
+ * All individual week grants, as a map of week_id -> emails. Backs the admin
+ * indicator showing which closed weeks are reopened for specific people.
+ * Admin-only.
+ */
+async function getAllWeekAccess(): Promise<Record<string, string[]>> {
+  await requireAdmin();
+
+  const { data, error } = await supabaseAdmin.from("WeekAccess").select("week_id, email");
+
+  if (error) {
+    console.error("Error fetching all week access:", error);
+    return {};
+  }
+
+  const map: Record<string, string[]> = {};
+  for (const row of data ?? []) {
+    (map[row.week_id as string] ??= []).push(row.email as string);
+  }
+  return map;
+}
+
+/** Emails individually granted access to a (typically closed) week. Admin-only. */
+async function getWeekAccess(weekId: string): Promise<string[]> {
+  await requireAdmin();
+
+  const { data, error } = await supabaseAdmin
+    .from("WeekAccess")
+    .select("email")
+    .eq("week_id", weekId);
+
+  if (error) {
+    console.error("Error fetching week access:", error);
+    return [];
+  }
+  return (data ?? []).map((r) => r.email as string);
+}
+
+/**
+ * Replace the set of people a closed week is individually open for. Diffs
+ * against what's stored: newly-added people are inserted and emailed, removed
+ * people are deleted. Returns the resulting list of emails, or null on error.
+ */
+async function setWeekAccess(weekId: string, emails: string[]): Promise<string[] | null> {
+  await requireAdmin();
+
+  const week = (await getAllWeeks()).find((w) => w.id === weekId);
+  if (!week) {
+    throw new Error("Unknown week.");
+  }
+
+  const desired = new Set(emails);
+  const current = new Set(await getWeekAccess(weekId));
+
+  const toAdd = [...desired].filter((e) => !current.has(e));
+  const toRemove = [...current].filter((e) => !desired.has(e));
+
+  if (toRemove.length > 0) {
+    const { error } = await supabaseAdmin
+      .from("WeekAccess")
+      .delete()
+      .eq("week_id", weekId)
+      .in("email", toRemove);
+    if (error) {
+      console.error("Error removing week access:", error);
+      return null;
+    }
+  }
+
+  if (toAdd.length > 0) {
+    const { error } = await supabaseAdmin
+      .from("WeekAccess")
+      .insert(toAdd.map((email) => ({ week_id: weekId, email })));
+    if (error) {
+      console.error("Error granting week access:", error);
+      return null;
+    }
+
+    // Tell the newly-added people their week was reopened. Fails soft — a
+    // broken mail pipeline must never cost us the grant itself.
+    after(async () => {
+      for (const email of toAdd) {
+        try {
+          await notifyWeekOpened({ email, weekId, weekLabel: week.week_label });
+        } catch (e) {
+          console.error("Week-opened notification failed:", e);
+        }
+      }
+    });
+  }
+
+  return [...desired];
+}
+
+/**
+ * Week IDs the *current* user has been individually granted access to. The
+ * student dashboard folds these into its "is this week open for me" logic so a
+ * reopened week shows up even though its global `is_active` is false.
+ */
+async function getMyAccessibleWeekIds(): Promise<string[]> {
+  const { email } = await requireUser();
+
+  const { data, error } = await supabaseAdmin
+    .from("WeekAccess")
+    .select("week_id")
+    .eq("email", email);
+
+  if (error) {
+    console.error("Error fetching accessible weeks:", error);
+    return [];
+  }
+  return (data ?? []).map((r) => r.week_id as string);
 }
 
 async function getMyAvailability() {
@@ -1194,6 +1332,10 @@ export {
   insertAvailability,
   updateAvailability,
   adminOverwriteDayAvailability,
+  getWeekAccess,
+  getAllWeekAccess,
+  setWeekAccess,
+  getMyAccessibleWeekIds,
   getMyAvailability,
   deleteWeek,
   getAllUsers,

@@ -12,18 +12,23 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Calendar, Users, Check, X, Save, CalendarDays } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Calendar, Users, Check, X, Save, CalendarDays, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { Week } from "@/types";
-import { getWeekDateRange } from "@/help_functions";
+import { Week, User } from "@/types";
+import { getWeekDateRange, getInitials } from "@/help_functions";
 
 import {
 	getAllWeeks,
+	getAllUsers,
 	getTotalStudents,
 	upsertWeeks,
 	deleteWeek,
 	deactivateWeek,
 	activateWeek,
+	getWeekAccess,
+	getAllWeekAccess,
+	setWeekAccess,
 } from "@/action/supabase";
 import AdminSkeleton from "@/components/admin-skeleton";
 
@@ -88,14 +93,89 @@ export default function AdminPage() {
 	const [confirmDeleteWeek, setConfirmDeleteWeek] = useState<{ id: string; number: number } | null>(
 		null,
 	);
+	const [students, setStudents] = useState<User[]>([]);
+	// week_id -> emails individually granted access, for the card indicator.
+	const [weekAccessMap, setWeekAccessMap] = useState<Record<string, string[]>>({});
+	// Per-week "open for specific people" dialog state.
+	const [accessWeek, setAccessWeek] = useState<Week | null>(null);
+	const [accessSelected, setAccessSelected] = useState<Set<string>>(new Set());
+	const [accessLoading, setAccessLoading] = useState(false);
+	const [savingAccess, setSavingAccess] = useState(false);
 
 	const fetchData = async () => {
 		const count = await getTotalStudents();
 		const weeks = await getAllWeeks();
+		const users = await getAllUsers();
+		const accessMap = await getAllWeekAccess();
 		setTotalStudents(count);
 		setWeeks(weeks);
+		setStudents(
+			users
+				.filter((u) => u.allowed && u.role === "student")
+				.sort((a, b) => a.first_name.localeCompare(b.first_name)),
+		);
+		setWeekAccessMap(accessMap);
 		setLoading(false);
 	};
+
+	// Display name for an email, falling back to the email itself.
+	const displayName = (email: string) =>
+		students.find((s) => s.email === email)?.first_name ?? email;
+
+	async function openAccessDialog(week: Week) {
+		setAccessWeek(week);
+		setAccessLoading(true);
+		try {
+			const emails = await getWeekAccess(week.id);
+			setAccessSelected(new Set(emails));
+		} catch (error) {
+			console.error("Error loading week access:", error);
+			toast.error("Failed to load who this week is open for");
+			setAccessSelected(new Set());
+		} finally {
+			setAccessLoading(false);
+		}
+	}
+
+	function toggleAccessStudent(email: string, checked: boolean) {
+		setAccessSelected((prev) => {
+			const next = new Set(prev);
+			if (checked) next.add(email);
+			else next.delete(email);
+			return next;
+		});
+	}
+
+	async function handleSaveAccess() {
+		if (!accessWeek) return;
+		setSavingAccess(true);
+		try {
+			const result = await setWeekAccess(accessWeek.id, Array.from(accessSelected));
+			if (result) {
+				setWeekAccessMap((prev) => {
+					const next = { ...prev };
+					if (result.length > 0) next[accessWeek.id] = result;
+					else delete next[accessWeek.id];
+					return next;
+				});
+				toast.success(
+					result.length > 0
+						? `Week ${accessWeek.week_number} opened for ${result.length} ${
+								result.length === 1 ? "person" : "people"
+							}`
+						: `Week ${accessWeek.week_number} is no longer open for anyone individually`,
+				);
+				setAccessWeek(null);
+			} else {
+				toast.error("Failed to update access");
+			}
+		} catch (error) {
+			console.error("Error saving week access:", error);
+			toast.error("Failed to update access");
+		} finally {
+			setSavingAccess(false);
+		}
+	}
 
 	useEffect(() => {
 		fetchData();
@@ -450,12 +530,27 @@ export default function AdminPage() {
 														<p className="text-sm text-muted-foreground">
 															{getWeekDateRange(week.week_number, week.year)} • Year {week.year}
 														</p>
+														{(weekAccessMap[week.id]?.length ?? 0) > 0 && (
+															<p className="mt-1 flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+																<UserPlus className="h-3.5 w-3.5" />
+																Open for{" "}
+																{weekAccessMap[week.id].map((e) => displayName(e)).join(", ")}
+															</p>
+														)}
 													</div>
 												</div>
 												<div className="flex items-center gap-3">
 													<span className="rounded-full bg-gray-100 dark:bg-gray-900 px-3 py-1 text-xs font-medium text-gray-700 dark:text-gray-400">
 														Deactivated
 													</span>
+													<Button
+														variant="outline"
+														size="sm"
+														onClick={() => openAccessDialog(week)}
+													>
+														<UserPlus className="mr-2 h-4 w-4" />
+														Open for specific people
+													</Button>
 													<Button
 														variant="outline"
 														size="sm"
@@ -541,6 +636,71 @@ export default function AdminPage() {
 						<Button variant="destructive" onClick={handleConfirmDelete} disabled={!!deletingWeek}>
 							{deletingWeek ? "Deleting..." : "Delete Week"}
 						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			<Dialog open={!!accessWeek} onOpenChange={(open) => !open && setAccessWeek(null)}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>
+							Open Week {accessWeek?.week_number} for specific people
+						</DialogTitle>
+						<DialogDescription>
+							These students can submit and edit their availability for this week even though
+							it is deactivated for everyone else. They&apos;ll be emailed when added.
+						</DialogDescription>
+					</DialogHeader>
+
+					{accessLoading ? (
+						<p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+					) : students.length === 0 ? (
+						<p className="py-6 text-center text-sm text-muted-foreground">No students found.</p>
+					) : (
+						<div className="max-h-80 space-y-1 overflow-y-auto pr-1">
+							{students.map((student) => {
+								const checked = accessSelected.has(student.email);
+								return (
+									<label
+										key={student.email}
+										className="flex cursor-pointer items-center gap-3 rounded-md p-2 transition-colors hover:bg-muted/50"
+									>
+										<Checkbox
+											checked={checked}
+											onCheckedChange={(c) => toggleAccessStudent(student.email, c as boolean)}
+										/>
+										<Avatar className="h-7 w-7">
+											<AvatarImage
+												src={student.image}
+												alt={student.first_name}
+												referrerPolicy="no-referrer"
+											/>
+											<AvatarFallback className="text-xs">
+												{getInitials(student.first_name)}
+											</AvatarFallback>
+										</Avatar>
+										<div className="min-w-0 flex-1">
+											<p className="truncate text-sm font-medium">{student.first_name}</p>
+											<p className="truncate text-xs text-muted-foreground">{student.email}</p>
+										</div>
+									</label>
+								);
+							})}
+						</div>
+					)}
+
+					<DialogFooter className="items-center justify-between sm:justify-between">
+						<span className="text-sm text-muted-foreground">
+							{accessSelected.size} selected
+						</span>
+						<div className="flex gap-2">
+							<Button variant="outline" onClick={() => setAccessWeek(null)}>
+								Cancel
+							</Button>
+							<Button onClick={handleSaveAccess} disabled={savingAccess || accessLoading}>
+								{savingAccess ? "Saving..." : "Save"}
+							</Button>
+						</div>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
