@@ -16,7 +16,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Calendar, Users, Check, X, Save, CalendarDays, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Week, User } from "@/types";
-import { getWeekDateRange, getInitials } from "@/help_functions";
+import { getWeekDateRange, getWeekStartDate, getInitials } from "@/help_functions";
+import { getISOWeek, getISOWeekYear, addWeeks } from "date-fns";
 
 import {
 	getAllWeeks,
@@ -32,42 +33,36 @@ import {
 } from "@/action/supabase";
 import AdminSkeleton from "@/components/admin-skeleton";
 
-// Get the current week number and year
+// Get the current ISO week number and ISO week-year. Note the year is the ISO
+// week-year, not the calendar year: e.g. Jan 1 2027 (a Friday) belongs to
+// 2026-W53, so this returns { week: 53, year: 2026 }.
 function getCurrentWeek() {
 	const now = new Date();
-	const startOfYear = new Date(now.getFullYear(), 0, 1);
-	const pastDaysOfYear = Math.floor(
-		(now.getTime() - startOfYear.getTime()) / (24 * 60 * 60 * 1000),
-	);
-	const weekNumber = Math.ceil((pastDaysOfYear + startOfYear.getDay() + 1) / 7);
 	return {
-		week: Math.min(weekNumber, 53),
-		year: now.getFullYear(),
+		week: getISOWeek(now),
+		year: getISOWeekYear(now),
 	};
 }
 
-// Generate a list of weeks starting from current week
+// Generate a list of consecutive ISO weeks starting from the given week.
+// Walks forward one week at a time off the week's Monday so the numbering and
+// year-rollover follow ISO exactly (52- vs 53-week years are handled for free),
+// instead of a hand-rolled `> 53` wrap that invents a phantom week.
 function generateWeeksList(startWeek: number, startYear: number, count: number = 12) {
 	const weeks: Week[] = [];
-	// const delta = 4;
-	let currentWeek = startWeek;
-	let currentYear = startYear;
+	const startMonday = getWeekStartDate(startWeek, startYear);
 
 	for (let i = 0; i < count; i++) {
+		const monday = addWeeks(startMonday, i);
+		const weekNumber = getISOWeek(monday);
+		const year = getISOWeekYear(monday);
 		weeks.push({
-			week_number: currentWeek,
-			year: currentYear,
-			week_label: `Week ${currentWeek}`,
-			id: `${currentYear}-${currentWeek}`,
+			week_number: weekNumber,
+			year,
+			week_label: `Week ${weekNumber}`,
+			id: `${year}-${weekNumber}`,
 		} as Week);
-
-		currentWeek++;
-		if (currentWeek > 53) {
-			currentWeek = 1;
-			currentYear++;
-		}
 	}
-	// console.log("Generated weeks list:", weeks);
 	return weeks;
 }
 
