@@ -28,11 +28,10 @@ function getShiftAbsenceHours(shift: Shift): number {
 }
 
 function getWeekDateRange(weekNumber: number, year: number) {
-  const firstDayOfYear = new Date(year, 0, 1);
-  const daysOffset = (weekNumber - 1) * 7 - firstDayOfYear.getDay() + 1;
-  const startDate = new Date(year, 0, 1 + daysOffset);
-  const endDate = new Date(startDate);
-  endDate.setDate(startDate.getDate() + 6);
+  // Derive the range from the ISO week start (Monday) so the label always
+  // matches the Monday–Sunday span the planner and availability grid use.
+  const startDate = getWeekStartDate(weekNumber, year);
+  const endDate = addDays(startDate, 6);
 
   const format = (date: Date) =>
     date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
