@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight } from "lucide-react";
 import { login } from "@/action/authentication";
 import "./landing.css";
+import LandingReveal from "./landing-reveal";
 
 // bg #1a110c · surface #22170f · raised #2c1f16 · hairline white/8
 // text #f3ebe3 / #b8a698 / #927f70 · Neuhaus copper #cd7e5f (accent, rare)
@@ -18,6 +19,7 @@ export default function Home() {
 		<div className="lp-root min-h-svh bg-[#1a110c] font-sans text-[#f3ebe3]">
 			<Header />
 			<Hero />
+			<LandingReveal />
 			<How />
 			<InstallAndSupport />
 			<footer className="mx-auto flex max-w-[1240px] flex-col gap-2 border-t border-white/[0.08] px-6 py-8 text-[13px] text-[#927f70] sm:flex-row sm:justify-between md:px-8">
@@ -241,11 +243,11 @@ function How() {
 	return (
 		<section id="how" className="scroll-mt-16">
 			<div className="mx-auto max-w-[1240px] px-6 pt-48 pb-24 md:px-8">
-				<h2 className="lp-reveal text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
+				<h2 data-reveal className="text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
 					How a week works
 				</h2>
 				<ol className="mt-12 flex flex-col">
-					<Step n="01" title="Sign in with Google" desc="Use your work account. A manager approves new team members before their first week.">
+					<Step i={0} n="01" title="Sign in with Google" desc="Use your work account. A manager approves new team members before their first week.">
 						<form action={login}>
 							<button
 								type="submit"
@@ -256,7 +258,7 @@ function How() {
 							</button>
 						</form>
 					</Step>
-					<Step n="02" title="Mark your availability" desc="For each open week, pick morning, afternoon, whole day or not available, and set your target hours.">
+					<Step i={1} n="02" title="Mark your availability" desc="For each open week, pick morning, afternoon, whole day or not available, and set your target hours.">
 						<div className="flex flex-wrap gap-1.5">
 							{(["am", "pm", "all", "na"] as Avail[]).map((k) => (
 								<span key={k} className={`inline-flex h-8 items-center rounded-[8px] px-3 font-mono text-[13px] ${CHIP[k].cls}`}>
@@ -265,7 +267,7 @@ function How() {
 							))}
 						</div>
 					</Step>
-					<Step n="03" title="Get your shifts" desc="When the planning is published, your store, dates and times arrive in your inbox.">
+					<Step i={2} n="03" title="Get your shifts" desc="When the planning is published, your store, dates and times arrive in your inbox.">
 						<div className="w-full max-w-[320px] rounded-[10px] border border-white/[0.08] bg-[#22170f] px-3 py-2.5 text-[13px]">
 							<div className="font-medium">Your planning for week 52</div>
 							<div className="text-[#927f70]">4 shifts · 24 h · 2 stores</div>
@@ -277,9 +279,9 @@ function How() {
 	);
 }
 
-function Step({ n, title, desc, children }: { n: string; title: string; desc: string; children: React.ReactNode }) {
+function Step({ i, n, title, desc, children }: { i: number; n: string; title: string; desc: string; children: React.ReactNode }) {
 	return (
-		<li className="lp-reveal grid gap-6 border-t border-white/[0.08] py-8 md:grid-cols-[64px_1fr_1fr] md:items-center">
+		<li data-reveal style={{ "--d": `${i * 90}ms` } as React.CSSProperties} className="grid gap-6 border-t border-white/[0.08] py-8 md:grid-cols-[64px_1fr_1fr] md:items-center">
 			<span className="font-mono text-[13px] text-[#cd7e5f] tabular-nums">{n}</span>
 			<div>
 				<h3 className="text-[20px] font-medium">{title}</h3>
@@ -295,7 +297,7 @@ function Step({ n, title, desc, children }: { n: string; title: string; desc: st
 function InstallAndSupport() {
 	return (
 		<section className="mx-auto grid max-w-[1240px] gap-3 px-6 pb-24 md:px-8 lg:grid-cols-2">
-			<div id="install" className="lp-reveal scroll-mt-16 rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+			<div id="install" data-reveal className="scroll-mt-16 rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
 				<h2 className="text-[28px] leading-tight font-medium tracking-[-0.02em]">Add it to your Home Screen</h2>
 				<p className="mt-2 text-[15px] leading-[24px] text-[#b8a698]">In Safari on your iPhone. It then opens full screen, like an app.</p>
 				<ol className="mt-8 flex flex-col gap-1">
@@ -317,7 +319,7 @@ function InstallAndSupport() {
 				</ol>
 			</div>
 
-			<div id="support" className="lp-reveal scroll-mt-16 flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+			<div id="support" data-reveal style={{ "--d": "120ms" } as React.CSSProperties} className="scroll-mt-16 flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
 				<h2 className="text-[28px] leading-tight font-medium tracking-[-0.02em]">Something off?</h2>
 				<p className="mt-2 text-[15px] leading-[24px] text-[#b8a698]">
 					Reports are shared with your team, and replies land right under yours.

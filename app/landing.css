@@ -106,14 +106,17 @@
 		}
 	}
 
-	/* sections reveal as they scroll into view (where supported) */
-	@supports (animation-timeline: view()) {
-		.lp-reveal {
-			--lp-y: 20px;
-			animation: lp-rise linear both;
-			animation-timeline: view();
-			animation-range: entry 0% entry 35%;
-		}
+	/* sections rise into place once, as they scroll into view.
+	   Hidden only once the reveal script has run (.lp-js). */
+	.lp-js [data-reveal] {
+		transition:
+			opacity 700ms var(--lp-ease),
+			transform 700ms var(--lp-ease);
+		transition-delay: var(--d, 0ms);
+	}
+	.lp-js [data-reveal]:not([data-shown]) {
+		opacity: 0;
+		transform: translateY(28px);
 	}
 }
 
