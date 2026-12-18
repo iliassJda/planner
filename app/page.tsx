@@ -1,5 +1,5 @@
 // app/page.tsx — Neuhaus Planner landing ("Night shift" in Neuhaus cacao + copper)
-// Earlier versions: tag landing-backup-2026-12-18 (original), 35911f9 (cream), 031322a (ember).
+// Earlier versions: tag landing-backup-2026-12-18 (original), 35911f9 (cream), 031322a (ember), a74851f (poster + dark variants).
 
 import Link from "next/link";
 import Image from "next/image";
