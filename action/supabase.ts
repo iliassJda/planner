@@ -1150,6 +1150,10 @@ async function saveTimetable(
 }
 
 async function getPlanningPageData(weekLabel?: string) {
+  // Team names, photos and every shift: approved staff only. The pages that
+  // call this check too, but the function must not rely on its callers.
+  await requireUser();
+
   const { getWeekStartDate } = await import("@/help_functions");
   const { addDays, format } = await import("date-fns");
 

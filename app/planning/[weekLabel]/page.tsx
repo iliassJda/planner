@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getPlanningPageData } from "@/action/supabase";
+import { getCurrentUser } from "@/lib/auth-guards";
 import { format, addDays } from "date-fns";
 import { fr } from "date-fns/locale";
 import { getWeekStartDate, getShiftWorkedHours, getShiftAbsenceHours } from "@/help_functions";
@@ -53,6 +54,11 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
   const [{ weekLabel }, session] = await Promise.all([params, auth()]);
 
   if (!session?.user) redirect("/login");
+
+  // Signing in with any Google account creates an unapproved user, so a
+  // session alone is not enough: only approved staff may see the team's week.
+  // The dashboard shows unapproved users the access-restricted screen.
+  if (!(await getCurrentUser())) redirect("/dashboard");
 
   const label = decodeURIComponent(weekLabel);
   const data = await getPlanningPageData(label);
