@@ -35,7 +35,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 							<Link href="/dashboard">
 								<Image src="/neuhausSmall.png" alt="Neuhaus Image" width={30} height={30} />
 								<div className="flex flex-col gap-0.5 leading-none">
-									<span className="font-medium">Student Planner</span>
+									<span className="font-medium">Neuhaus Planner</span>
 									{/* <span className="">v1.0.0</span> */}
 								</div>
 							</Link>

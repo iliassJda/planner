@@ -18,8 +18,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-	title: "Student Planner",
-	description: "Student planner for Neuhaus",
+	title: "Neuhaus Planner",
+	description: "Weekly availability and shift planning for Neuhaus staff.",
 	manifest: "/manifest.webmanifest",
 	appleWebApp: {
 		capable: true,

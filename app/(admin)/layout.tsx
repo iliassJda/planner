@@ -45,7 +45,9 @@ export default async function RootLayout({
 	const data = await getAllowData();
 
 	if (data == null || data.role !== "admin") {
-		return Restricted({ user });
+		// No row back means the account isn't approved yet; a row with another
+		// role means an approved non-admin opened an admin page.
+		return Restricted({ user, reason: data == null ? "pending" : "forbidden" });
 	}
 
 	// Guaranteed to be "admin" by the guard above; read it from the resolved
