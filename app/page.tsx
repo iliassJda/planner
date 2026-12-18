@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight, Mail, GripVertical, CalendarCheck, CalendarPlus, ChevronLeft, ChevronRight, FileSpreadsheet, Link2, Bell, CalendarRange } from "lucide-react";
+import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight, Mail, SquarePen, CalendarCheck, CalendarPlus, ChevronLeft, ChevronRight, FileSpreadsheet, Link2, Bell, CalendarRange } from "lucide-react";
 import { login } from "@/action/authentication";
 import "./landing.css";
 import LandingReveal from "./landing-reveal";
@@ -397,7 +397,7 @@ function BothSides() {
 						{[
 							{ icon: CalendarRange, t: "Open a week for availability" },
 							{ icon: CalendarCheck, t: "Draft the week from availability" },
-							{ icon: GripVertical, t: "Move shifts by drag and drop" },
+							{ icon: SquarePen, t: "Edit any day: shift or absence" },
 							{ icon: Bell, t: "See when someone changes their availability" },
 							{ icon: FileSpreadsheet, t: "Export the week to Excel" },
 							{ icon: Link2, t: "Copy a link to the week" },
