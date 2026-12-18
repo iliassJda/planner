@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight } from "lucide-react";
 import { login } from "@/action/authentication";
+import "./landing.css";
 
 // bg #1a110c · surface #22170f · raised #2c1f16 · hairline white/8
 // text #f3ebe3 / #b8a698 / #927f70 · Neuhaus copper #cd7e5f (accent, rare)
@@ -14,7 +15,7 @@ const HERO_LIGHT = "radial-gradient(70% 55% at 50% 0%, #34241a 0%, rgba(26,17,12
 
 export default function Home() {
 	return (
-		<div className="min-h-svh bg-[#1a110c] font-sans text-[#f3ebe3]">
+		<div className="lp-root min-h-svh bg-[#1a110c] font-sans text-[#f3ebe3]">
 			<Header />
 			<Hero />
 			<How />
@@ -57,17 +58,17 @@ function Hero() {
 		<section className="relative overflow-hidden" style={{ background: HERO_LIGHT }}>
 			<div className="mx-auto max-w-[1240px] px-6 pt-20 md:px-8 md:pt-28">
 				<div className="grid gap-8 lg:grid-cols-[1.5fr_1fr] lg:items-end">
-					<h1 className="text-[44px] leading-[1.02] font-medium tracking-[-0.035em] md:text-[64px]">
+					<h1 className="lp-rise text-[44px] leading-[1.02] font-medium tracking-[-0.035em] md:text-[64px]">
 						Your week at Neuhaus,
 						<br />
 						<span className="text-[#cd7e5f]">already planned.</span>
 					</h1>
 					<div className="lg:pb-3">
-						<p className="max-w-md text-[17px] leading-[27px] text-[#b8a698]">
+						<p style={{ "--d": "80ms" } as React.CSSProperties} className="lp-rise max-w-md text-[17px] leading-[27px] text-[#b8a698]">
 							Mark the days you can work. The manager builds the week across every Brussels store,
 							and your shifts arrive in your inbox once it is published.
 						</p>
-						<div className="mt-6 flex flex-wrap items-center gap-4">
+						<div style={{ "--d": "160ms" } as React.CSSProperties} className="lp-rise mt-6 flex flex-wrap items-center gap-4">
 							<form action={login}>
 								<button
 									type="submit"
@@ -82,7 +83,7 @@ function Hero() {
 					</div>
 				</div>
 
-				<div className="relative mt-16 -mb-24 md:mt-20">
+				<div className="lp-window relative mt-16 -mb-24 md:mt-20">
 					<WeekWindow />
 				</div>
 			</div>
@@ -134,6 +135,11 @@ const GRID: { store: string; cells: (Cell[] | null)[] }[] = [
 	},
 ];
 
+// wave: left to right by day, rows slightly offset
+function cellDelay(row: number, col: number) {
+	return 520 + col * 60 + row * 30;
+}
+
 function WeekWindow() {
 	return (
 		<div className="overflow-hidden rounded-[16px] border border-white/[0.08] bg-[#22170f] shadow-[0_40px_80px_-40px_rgba(0,0,0,0.8)]">
@@ -148,7 +154,7 @@ function WeekWindow() {
 					<span className="text-[13px] font-medium whitespace-nowrap">Week 52</span>
 					<span className="hidden text-[13px] whitespace-nowrap text-[#927f70] sm:inline">21 – 27 December</span>
 				</div>
-				<span className="inline-flex items-center gap-1.5 rounded-md bg-[#2c1f16] px-2 py-1 text-[12px] text-[#b8a698]">
+				<span className="lp-late inline-flex items-center gap-1.5 rounded-md bg-[#2c1f16] px-2 py-1 text-[12px] text-[#b8a698]">
 					<span className="h-1.5 w-1.5 rounded-full bg-[#4cc38a]" />
 					Published
 				</span>
@@ -160,28 +166,32 @@ function WeekWindow() {
 						<tr className="text-[12px] text-[#927f70]">
 							<th className="w-[160px] px-4 py-3 font-normal">Store</th>
 							{DAYS.map((d, i) => (
-								<th key={d} className={`px-2 py-3 font-normal ${i === CLOSED ? "text-[#6b594b]" : ""}`}>
+								<th key={d} className={`px-2 py-3 font-normal ${i === CLOSED ? "text-[#7d6a5b]" : ""}`}>
 									{d}
 								</th>
 							))}
 						</tr>
 					</thead>
 					<tbody>
-						{GRID.map((row) => (
+						{GRID.map((row, r) => (
 							<tr key={row.store} className="border-t border-white/[0.06] align-top">
 								<td className="px-4 py-3 text-[13px] font-medium">{row.store}</td>
 								{row.cells.map((cell, i) => (
 									<td key={i} className="px-1.5 py-2">
 										{cell === null ? (
-											<div className="flex h-full min-h-[52px] items-center justify-center rounded-[8px] border border-dashed border-white/[0.08] text-[12px] text-[#6b594b]">
+											<div
+												style={{ "--d": `${cellDelay(r, i)}ms` } as React.CSSProperties}
+												className="lp-cell flex h-full min-h-[52px] items-center justify-center rounded-[8px] border border-dashed border-white/[0.08] text-[12px] text-[#927f70]"
+											>
 												Closed
 											</div>
 										) : (
 											<div className="flex flex-col gap-1">
-												{cell.map((c) => (
+												{cell.map((c, k) => (
 													<div
 														key={c.name + c.time}
-														className={`rounded-[8px] px-2 py-1.5 ${
+														style={{ "--d": `${cellDelay(r, i) + k * 40}ms` } as React.CSSProperties}
+														className={`lp-cell rounded-[8px] px-2 py-1.5 ${c.you ? "lp-you " : ""}${
 															c.you
 																? "bg-[#cd7e5f] text-[#1f140e]"
 																: "bg-[#2c1f16] text-[#f3ebe3]"
@@ -189,7 +199,7 @@ function WeekWindow() {
 													>
 														<div className="text-[12px] font-medium">{c.name}</div>
 														<div
-															className={`font-mono text-[11px] tabular-nums ${
+															className={`lp-time font-mono text-[11px] tabular-nums ${
 																c.you ? "text-[#4a2a1c]" : "text-[#927f70]"
 															}`}
 														>
@@ -209,7 +219,7 @@ function WeekWindow() {
 
 			<div className="flex items-center justify-between border-t border-white/[0.06] px-4 py-3 text-[12px] text-[#927f70]">
 				<span>3 stores · 6 students</span>
-				<span className="font-mono tabular-nums">
+				<span className="lp-late font-mono tabular-nums">
 					You: <span className="text-[#cd7e5f]">24 h</span> of 24 h target
 				</span>
 			</div>
@@ -231,15 +241,20 @@ function How() {
 	return (
 		<section id="how" className="scroll-mt-16">
 			<div className="mx-auto max-w-[1240px] px-6 pt-48 pb-24 md:px-8">
-				<h2 className="text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
+				<h2 className="lp-reveal text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
 					How a week works
 				</h2>
 				<ol className="mt-12 flex flex-col">
 					<Step n="01" title="Sign in with Google" desc="Use your work account. A manager approves new team members before their first week.">
-						<div className="inline-flex h-10 items-center gap-3 rounded-[10px] bg-[#f3ebe3] px-4 text-[14px] font-medium text-[#1a110c]">
-							<GoogleIcon />
-							Continue with Google
-						</div>
+						<form action={login}>
+							<button
+								type="submit"
+								className="inline-flex h-10 items-center gap-3 rounded-[10px] bg-[#f3ebe3] px-4 text-[14px] font-medium text-[#1a110c] transition-[background-color,transform] duration-150 hover:bg-white active:scale-[0.98]"
+							>
+								<GoogleIcon />
+								Continue with Google
+							</button>
+						</form>
 					</Step>
 					<Step n="02" title="Mark your availability" desc="For each open week, pick morning, afternoon, whole day or not available, and set your target hours.">
 						<div className="flex flex-wrap gap-1.5">
@@ -264,7 +279,7 @@ function How() {
 
 function Step({ n, title, desc, children }: { n: string; title: string; desc: string; children: React.ReactNode }) {
 	return (
-		<li className="grid gap-6 border-t border-white/[0.08] py-8 md:grid-cols-[64px_1fr_1fr] md:items-center">
+		<li className="lp-reveal grid gap-6 border-t border-white/[0.08] py-8 md:grid-cols-[64px_1fr_1fr] md:items-center">
 			<span className="font-mono text-[13px] text-[#cd7e5f] tabular-nums">{n}</span>
 			<div>
 				<h3 className="text-[20px] font-medium">{title}</h3>
@@ -280,7 +295,7 @@ function Step({ n, title, desc, children }: { n: string; title: string; desc: st
 function InstallAndSupport() {
 	return (
 		<section className="mx-auto grid max-w-[1240px] gap-3 px-6 pb-24 md:px-8 lg:grid-cols-2">
-			<div id="install" className="scroll-mt-16 rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+			<div id="install" className="lp-reveal scroll-mt-16 rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
 				<h2 className="text-[28px] leading-tight font-medium tracking-[-0.02em]">Add it to your Home Screen</h2>
 				<p className="mt-2 text-[15px] leading-[24px] text-[#b8a698]">In Safari on your iPhone. It then opens full screen, like an app.</p>
 				<ol className="mt-8 flex flex-col gap-1">
@@ -289,7 +304,7 @@ function InstallAndSupport() {
 						{ icon: SquarePlus, t: "Choose Add to Home Screen" },
 						{ icon: null, t: "Tap Add, the Neuhaus icon appears" },
 					].map((s, i) => (
-						<li key={s.t} className="flex h-12 items-center gap-3 rounded-[10px] px-3 odd:bg-[#2c1f16]">
+						<li key={s.t} className="flex h-12 items-center gap-3 rounded-[10px] bg-[#2c1f16] px-3">
 							<span className="w-4 font-mono text-[12px] text-[#927f70]">{i + 1}</span>
 							{s.icon ? (
 								<s.icon className="h-4 w-4 text-[#b8a698]" strokeWidth={1.5} />
@@ -302,7 +317,7 @@ function InstallAndSupport() {
 				</ol>
 			</div>
 
-			<div id="support" className="scroll-mt-16 flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+			<div id="support" className="lp-reveal scroll-mt-16 flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
 				<h2 className="text-[28px] leading-tight font-medium tracking-[-0.02em]">Something off?</h2>
 				<p className="mt-2 text-[15px] leading-[24px] text-[#b8a698]">
 					Reports are shared with your team, and replies land right under yours.
@@ -316,11 +331,11 @@ function InstallAndSupport() {
 						<Link
 							key={s.t}
 							href="/support"
-							className="group flex h-12 items-center gap-3 rounded-[10px] px-3 transition-colors odd:bg-[#2c1f16] hover:bg-[#35261b]"
+							className="group flex h-12 items-center gap-3 rounded-[10px] bg-[#2c1f16] px-3 transition-colors hover:bg-[#35261b]"
 						>
 							<s.icon className="h-4 w-4 text-[#b8a698]" strokeWidth={1.5} />
 							<span className="flex-1 text-[14px]">{s.t}</span>
-							<ArrowRight className="h-4 w-4 text-[#927f70] transition-colors group-hover:text-[#cd7e5f]" strokeWidth={1.5} />
+							<ArrowRight className="h-4 w-4 text-[#927f70] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-[#cd7e5f]" strokeWidth={1.5} />
 						</Link>
 					))}
 				</div>

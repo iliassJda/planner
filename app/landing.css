@@ -1,0 +1,102 @@
+/* Landing page motion. One easing curve, short durations, nothing loops.
+   Everything is switched off under prefers-reduced-motion. */
+
+:root {
+	--lp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+	--lp-copper: #cd7e5f;
+}
+
+@keyframes lp-rise {
+	from {
+		opacity: 0;
+		transform: translateY(var(--lp-y, 10px));
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes lp-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+/* your shifts: placed as plain cells, then they take the copper */
+@keyframes lp-you {
+	from {
+		background-color: #2c1f16;
+		color: #f3ebe3;
+	}
+	to {
+		background-color: #cd7e5f;
+		color: #1f140e;
+	}
+}
+
+@keyframes lp-you-time {
+	from {
+		color: #927f70;
+	}
+	to {
+		color: #4a2a1c;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* hero text, staggered with --d */
+	.lp-rise {
+		animation: lp-rise 600ms var(--lp-ease) both;
+		animation-delay: var(--d, 0ms);
+	}
+
+	/* the week window rises a little further */
+	.lp-window {
+		--lp-y: 28px;
+		animation: lp-rise 800ms var(--lp-ease) both;
+		animation-delay: 240ms;
+	}
+
+	/* cells fill in left to right, like the week being planned */
+	.lp-cell {
+		--lp-y: 6px;
+		animation: lp-rise 420ms var(--lp-ease) both;
+		animation-delay: var(--d, 0ms);
+	}
+
+	.lp-cell.lp-you {
+		animation:
+			lp-rise 420ms var(--lp-ease) both var(--d, 0ms),
+			lp-you 500ms var(--lp-ease) both var(--you, 1300ms);
+	}
+
+	.lp-cell.lp-you .lp-time {
+		animation: lp-you-time 500ms var(--lp-ease) both var(--you, 1300ms);
+	}
+
+	.lp-late {
+		animation: lp-fade 400ms var(--lp-ease) both;
+		animation-delay: var(--d, 1600ms);
+	}
+
+	/* sections reveal as they scroll into view (where supported) */
+	@supports (animation-timeline: view()) {
+		.lp-reveal {
+			--lp-y: 20px;
+			animation: lp-rise linear both;
+			animation-timeline: view();
+			animation-range: entry 0% entry 35%;
+		}
+	}
+}
+
+/* keyboard focus, in the brand copper */
+.lp-root :where(a, button):focus-visible {
+	outline: 2px solid var(--lp-copper);
+	outline-offset: 3px;
+	border-radius: 10px;
+}
