@@ -1,37 +1,37 @@
-// app/page.tsx — Neuhaus Planner landing
-// Previous version: git tag `landing-backup-2026-12-18` (branch `backup/landing-before-redesign`).
+// app/page.tsx — Neuhaus Planner landing (direction "Ember")
+// Previous versions: tag `landing-backup-2026-12-18` (original), commit 35911f9 (cream/cacao).
 
 import Link from "next/link";
 import Image from "next/image";
-import { Oswald } from "next/font/google";
-import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight } from "lucide-react";
+import { Inter_Tight } from "next/font/google";
+import { Share, SquarePlus, ArrowUpRight, Mail } from "lucide-react";
 import { login } from "@/action/authentication";
 
-const display = Oswald({
+const tight = Inter_Tight({
 	subsets: ["latin"],
-	weight: ["500", "600"],
-	variable: "--font-display",
+	weight: ["400", "500", "600"],
+	variable: "--font-tight",
 });
 
-// Warm light ramp + one cacao panel + gold accent
-// page #f6f1e8 · card #fdfbf7 · raised #eee6d8 · text #1f1b16 / #5e554a / #776e62
-// cacao #2b1d15 · on-cacao #f3ebdf / #c4b6a4 · gold #d9b26f (on dark) / #8a6424 (on light)
+// Ember hero + warm light page
+// page #f3efe9 · card #fdfbf8 · ink #1a120d / #5f544b / #7d7166
+// ember deep #2a0e06 · rust #7a2410 · ember #c4471b · on-ember #fff4ec / #f6c3a4
 
-const DISPLAY = "font-[family-name:var(--font-display)] uppercase";
+const HERO_BG =
+	"radial-gradient(70% 80% at 50% 70%, #c4471b 0%, #8a2b11 42%, #3a1308 78%, #240b05 100%)";
 
 export default function Home() {
 	return (
-		<div className={`${display.variable} min-h-svh w-full bg-[#f6f1e8] text-[#1f1b16]`}>
-			<Header />
-
+		<div
+			className={`${tight.variable} min-h-svh w-full bg-[#f3efe9] font-[family-name:var(--font-tight)] text-[#1a120d]`}
+		>
+			<Hero />
 			<main>
-				<Hero />
 				<HowItWorks />
 				<Install />
 				<Support />
 			</main>
-
-			<footer className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-6 py-8 text-[13px] text-[#776e62] sm:flex-row sm:items-center sm:justify-between md:px-8">
+			<footer className="mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-6 py-8 text-[13px] text-[#7d7166] sm:flex-row sm:justify-between md:px-10">
 				<span>© Plannez · Iliass Jdaoudi</span>
 				<span>Built for the Neuhaus student team</span>
 			</footer>
@@ -40,93 +40,143 @@ export default function Home() {
 }
 
 /* ------------------------------------------------------------------ */
-
-function Header() {
-	return (
-		<header className="sticky top-0 z-50 border-b border-[#1f1b16]/[0.08] bg-[#f6f1e8]/90 backdrop-blur-sm">
-			<div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-6 md:px-8">
-				<Link href="/" className="flex items-center gap-2.5">
-					<Image src="/neuhausSmall.png" alt="" width={28} height={28} />
-					<span className="text-[17px] font-medium">Neuhaus Planner</span>
-				</Link>
-				<nav className="flex items-center gap-6 text-[14px] text-[#5e554a]">
-					<a href="#how" className="hidden transition-colors hover:text-[#1f1b16] sm:inline">
-						How it works
-					</a>
-					<a href="#install" className="hidden transition-colors hover:text-[#1f1b16] sm:inline">
-						Install
-					</a>
-					<a href="#support" className="hidden transition-colors hover:text-[#1f1b16] sm:inline">
-						Support
-					</a>
-					<form action={login}>
-						<button
-							type="submit"
-							className="h-9 rounded-[10px] bg-[#1f1b16] px-4 text-[14px] font-medium text-[#f6f1e8] transition-colors hover:bg-[#3a3128] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f1b16]"
-						>
-							Sign in
-						</button>
-					</form>
-				</nav>
-			</div>
-		</header>
-	);
-}
-
+/* Hero                                                               */
 /* ------------------------------------------------------------------ */
 
 function Hero() {
 	return (
-		<section className="px-3 pt-3 md:px-4 md:pt-4">
-			<div className="mx-auto grid min-h-[calc(100svh-5rem)] w-full max-w-[1400px] items-center gap-12 overflow-hidden rounded-[28px] bg-[#2b1d15] px-6 py-16 text-[#f3ebdf] md:px-12 lg:grid-cols-[1fr_minmax(0,520px)] lg:gap-16 lg:px-16 lg:py-20">
-				<div className="max-w-xl">
-					<h1
-						className={`${DISPLAY} text-[44px] leading-[1.02] font-semibold md:text-[76px] md:leading-[0.98]`}
-					>
-						Your availability in.
-						<br />
-						<span className="text-[#d9b26f]">Your shifts out.</span>
-					</h1>
-					<p className="mt-6 max-w-[36rem] text-[18px] leading-[28px] text-[#c4b6a4]">
-						The weekly planner for Neuhaus student staff. Mark the days you can work, and once the
-						week is published your store, dates and hours land in your inbox.
+		<section className="p-2 md:p-3">
+			<div
+				className="relative mx-auto w-full max-w-[1400px] overflow-hidden rounded-[28px] text-[#fff4ec]"
+				style={{ background: HERO_BG }}
+			>
+				<Nav />
+
+				<div className="grid gap-y-10 px-6 pt-10 md:px-10 lg:min-h-[calc(100svh-6.5rem)] lg:grid-cols-[1fr_300px_1fr] lg:grid-rows-[auto_1fr_auto] lg:gap-x-10 lg:pt-6">
+					{/* top-left: subhead */}
+					<p className="max-w-[300px] text-[16px] leading-[24px] text-[#f6c3a4] lg:col-start-1 lg:row-start-1">
+						The weekly planner for Neuhaus student staff. Mark when you can work, get your shifts
+						back.
 					</p>
-					<div className="mt-10 flex flex-col items-start gap-3">
+
+					{/* top-right: week stat */}
+					<div className="hidden lg:col-start-3 lg:row-start-1 lg:block lg:justify-self-end">
+						<div className="w-[200px] rounded-[16px] bg-[#fdfbf8] p-4 text-[#1a120d]">
+							<div className="text-[13px] text-[#7d7166]">Week 52 · published</div>
+							<div className="mt-2 text-[32px] leading-none font-medium tabular-nums">24 h</div>
+							<div className="mt-1 text-[13px] text-[#5f544b]">scheduled of 24 h target</div>
+						</div>
+					</div>
+
+					{/* middle: headline split around the phone */}
+					<h1 className="text-[56px] leading-[0.95] font-medium tracking-[-0.04em] whitespace-nowrap sm:text-[80px] lg:col-start-1 lg:row-start-2 lg:self-center lg:justify-self-end lg:text-[clamp(64px,7vw,128px)]">
+						<span className="text-[#f6c3a4]">Shifts,</span>
+						<span className="lg:hidden"> sorted.</span>
+					</h1>
+					<div
+						aria-hidden="true"
+						className="hidden text-[clamp(64px,7vw,128px)] leading-[0.95] font-medium tracking-[-0.04em] whitespace-nowrap lg:col-start-3 lg:row-start-2 lg:block lg:self-center"
+					>
+						sorted.
+					</div>
+
+					{/* bottom-left: CTA */}
+					<div className="flex flex-col items-start gap-3 lg:col-start-1 lg:row-start-3 lg:pb-10">
 						<form action={login}>
 							<button
 								type="submit"
-								className="inline-flex h-12 items-center gap-3 rounded-[10px] bg-[#f6f1e8] px-5 text-[15px] font-medium text-[#1f1b16] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] transition-[background-color,transform] duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6f1e8]"
+								className="inline-flex h-12 items-center gap-3 rounded-full bg-[#fff4ec] pr-6 pl-5 text-[15px] font-medium text-[#1a120d] transition-[background-color,transform] duration-150 hover:bg-white active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff4ec]"
 							>
 								<GoogleIcon />
 								Continue with Google
 							</button>
 						</form>
-						<span className="text-[13px] text-[#a89986]">
+						<span className="text-[13px] text-[#f6c3a4]/80">
 							Neuhaus staff only. Use your work Google account
 						</span>
 					</div>
-				</div>
 
-				<WeekPreview />
+					{/* bottom-right: next shift */}
+					<div className="hidden lg:col-start-3 lg:row-start-3 lg:block lg:justify-self-end lg:pb-10">
+						<div className="w-[260px] rounded-[16px] border border-white/10 bg-[#1a0904] p-4">
+							<div className="flex items-center justify-between">
+								<span className="rounded-full bg-[#c4471b] px-2.5 py-1 text-[12px] font-medium">
+									Next shift
+								</span>
+								<span className="text-[13px] text-[#f6c3a4]">Tomorrow</span>
+							</div>
+							<div className="mt-4 text-[18px] font-medium">Grand-Place</div>
+							<div className="mt-1 flex items-center justify-between text-[13px] text-[#f6c3a4]">
+								<span>Sat 26 December</span>
+								<span className="tabular-nums">10:00–18:00</span>
+							</div>
+						</div>
+					</div>
+
+					{/* phone, rising from the bottom edge */}
+					<div className="-mb-24 justify-self-center lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:-mb-28 lg:self-end">
+						<Phone />
+					</div>
+				</div>
 			</div>
 		</section>
 	);
 }
 
+function Nav() {
+	return (
+		<header className="relative z-10 flex h-16 items-center justify-between px-6 md:px-10">
+			<Link href="/" className="flex items-center gap-2.5">
+				<span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#fff4ec]">
+					<Image src="/neuhausSmall.png" alt="" width={22} height={22} />
+				</span>
+				<span className="text-[16px] font-medium">Neuhaus Planner</span>
+			</Link>
+			<nav className="flex items-center gap-1 text-[14px]">
+				<div className="mr-2 hidden items-center gap-1 rounded-full bg-black/20 p-1 md:flex">
+					<a href="#how" className="rounded-full px-3.5 py-1.5 text-[#f6c3a4] transition-colors hover:bg-white/10 hover:text-[#fff4ec]">
+						How it works
+					</a>
+					<a href="#install" className="rounded-full px-3.5 py-1.5 text-[#f6c3a4] transition-colors hover:bg-white/10 hover:text-[#fff4ec]">
+						Install
+					</a>
+					<a href="#support" className="rounded-full px-3.5 py-1.5 text-[#f6c3a4] transition-colors hover:bg-white/10 hover:text-[#fff4ec]">
+						Support
+					</a>
+				</div>
+				<form action={login}>
+					<button
+						type="submit"
+						className="h-9 rounded-full border border-white/25 px-4 font-medium transition-colors hover:bg-white/10"
+					>
+						Sign in
+					</button>
+				</form>
+			</nav>
+		</header>
+	);
+}
+
+/* ------------------------------------------------------------------ */
+/* Phone mock: the student planning screen                            */
+/* ------------------------------------------------------------------ */
+
 type Avail = "am" | "pm" | "all" | "na";
 
-const CHIP: Record<Avail, { label: string; dot: string; text: string; bg: string }> = {
-	am: { label: "AM", dot: "bg-[#c98a1e]", text: "text-[#8a5a0b]", bg: "bg-[#f6e7c8]" },
-	pm: { label: "PM", dot: "bg-[#4a73b5]", text: "text-[#2f4f86]", bg: "bg-[#dfe7f3]" },
-	all: { label: "All", dot: "bg-[#4f8a5b]", text: "text-[#33663d]", bg: "bg-[#dcebdc]" },
-	na: { label: "N/A", dot: "bg-[#9a9084]", text: "text-[#6f665b]", bg: "bg-[#ece6dc]" },
+const CHIP: Record<Avail, { label: string; cls: string; dot: string }> = {
+	am: { label: "AM", cls: "bg-[#f8e8cc] text-[#8a5a0b]", dot: "bg-[#c98a1e]" },
+	pm: { label: "PM", cls: "bg-[#e1e8f3] text-[#2f4f86]", dot: "bg-[#4a73b5]" },
+	all: { label: "All", cls: "bg-[#dfecdf] text-[#33663d]", dot: "bg-[#4f8a5b]" },
+	na: { label: "N/A", cls: "bg-[#ece6dd] text-[#6f665b]", dot: "bg-[#9a9084]" },
 };
 
-function Chip({ kind }: { kind: Avail }) {
+function Chip({ kind, size = "sm" }: { kind: Avail; size?: "sm" | "md" }) {
 	const c = CHIP[kind];
 	return (
 		<span
-			className={`inline-flex h-6 w-[52px] items-center justify-center gap-1.5 rounded-md font-mono text-[12px] ${c.bg} ${c.text}`}
+			className={`inline-flex items-center justify-center gap-1.5 rounded-full font-medium ${c.cls} ${
+				size === "md" ? "h-7 px-3 text-[13px]" : "h-5 px-2 text-[11px]"
+			}`}
 		>
 			<span className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />
 			{c.label}
@@ -134,232 +184,252 @@ function Chip({ kind }: { kind: Avail }) {
 	);
 }
 
-const WEEK: { day: string; date: string; avail: Avail; store?: string; time?: string }[] = [
-	{ day: "Mon", date: "21", avail: "am", store: "Galerie de la Reine", time: "09:30–13:30" },
-	{ day: "Tue", date: "22", avail: "all", store: "Grand-Place", time: "10:00–18:00" },
-	{ day: "Wed", date: "23", avail: "na" },
-	{ day: "Thu", date: "24", avail: "pm", store: "Galerie de la Reine", time: "14:00–18:00" },
-	{ day: "Fri", date: "25", avail: "na" },
-	{ day: "Sat", date: "26", avail: "all", store: "Grand-Place", time: "10:00–18:00" },
-	{ day: "Sun", date: "27", avail: "pm" },
+const SHIFTS = [
+	{ day: "Mon", date: "21", store: "Galerie de la Reine", time: "09:30–13:30", h: "4 h", kind: "am" as Avail },
+	{ day: "Tue", date: "22", store: "Grand-Place", time: "10:00–18:00", h: "8 h", kind: "all" as Avail },
+	{ day: "Thu", date: "24", store: "Galerie de la Reine", time: "14:00–18:00", h: "4 h", kind: "pm" as Avail },
+	{ day: "Sat", date: "26", store: "Grand-Place", time: "10:00–18:00", h: "8 h", kind: "all" as Avail },
 ];
 
-function WeekPreview() {
+function Phone() {
 	return (
-		<div className="w-full rounded-[20px] bg-[#fdfbf7] p-2 text-[#1f1b16] shadow-[0_24px_48px_-24px_rgba(0,0,0,0.5)]">
-			<div className="flex items-center justify-between px-4 pt-3 pb-4">
-				<div>
-					<div className="text-[15px] font-medium">Week 52</div>
-					<div className="text-[13px] text-[#776e62]">21 – 27 December</div>
+		<div className="w-[300px] rounded-[48px] bg-[#0c0806] p-2.5 shadow-[0_40px_80px_-30px_rgba(0,0,0,0.7)]">
+			<div className="h-[600px] overflow-hidden rounded-[38px] bg-[#f7f4ef] text-[#1a120d]">
+				<div className="flex items-center justify-between px-7 pt-4 text-[12px] font-medium">
+					<span className="tabular-nums">9:41</span>
+					<span className="h-5 w-20 rounded-full bg-[#0c0806]" />
+					<span className="w-8" />
 				</div>
-				<span className="inline-flex items-center gap-1.5 rounded-md bg-[#eee6d8] px-2 py-1 text-[12px] text-[#5e554a]">
-					<span className="h-1.5 w-1.5 rounded-full bg-[#4f8a5b]" />
-					Published
-				</span>
-			</div>
-
-			<div className="rounded-[12px] border border-[#1f1b16]/[0.08] bg-white">
-				<div className="grid grid-cols-[56px_68px_1fr] items-center gap-3 border-b border-[#1f1b16]/[0.08] px-4 py-2 text-[12px] text-[#776e62]">
-					<span>Day</span>
-					<span>You said</span>
-					<span>Your shift</span>
+				<div className="px-5 pt-6">
+					<div className="text-[13px] text-[#7d7166]">My planning</div>
+					<div className="mt-0.5 flex items-end justify-between">
+						<div className="text-[24px] leading-tight font-medium tracking-[-0.02em]">Week 52</div>
+						<div className="pb-1 text-[12px] text-[#7d7166]">21 – 27 Dec</div>
+					</div>
 				</div>
-				<ul>
-					{WEEK.map((d) => (
-						<li
-							key={d.day}
-							className="grid min-h-11 grid-cols-[56px_68px_1fr] items-center gap-3 border-b border-[#1f1b16]/[0.06] px-4 py-2 last:border-b-0 sm:py-0"
-						>
-							<span className="text-[14px]">
-								{d.day} <span className="font-mono text-[12px] text-[#776e62]">{d.date}</span>
-							</span>
-							<Chip kind={d.avail} />
-							{d.store ? (
-								<span className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
-									<span className="truncate text-[14px]">{d.store}</span>
-									<span className="font-mono text-[12px] whitespace-nowrap text-[#5e554a] tabular-nums">
-										{d.time}
-									</span>
-								</span>
-							) : (
-								<span className="text-[13px] text-[#a39a8e]">—</span>
-							)}
+				<ul className="mt-4 flex flex-col gap-2 px-3">
+					{SHIFTS.map((s) => (
+						<li key={s.day} className="flex gap-3 rounded-[16px] bg-white p-3">
+							<div className="flex w-10 flex-col items-center justify-center rounded-[10px] bg-[#f3efe9] py-1.5">
+								<span className="text-[11px] text-[#7d7166]">{s.day}</span>
+								<span className="text-[16px] leading-tight font-medium tabular-nums">{s.date}</span>
+							</div>
+							<div className="min-w-0 flex-1">
+								<div className="truncate text-[14px] font-medium">{s.store}</div>
+								<div className="mt-0.5 text-[12px] text-[#5f544b] tabular-nums">{s.time}</div>
+								<div className="mt-1.5 flex items-center justify-between">
+									<Chip kind={s.kind} />
+									<span className="text-[12px] text-[#7d7166] tabular-nums">{s.h}</span>
+								</div>
+							</div>
 						</li>
 					))}
 				</ul>
-			</div>
-
-			<div className="flex items-center justify-between px-4 pt-3 pb-2 text-[13px]">
-				<span className="text-[#776e62]">Target 24 h</span>
-				<span className="font-mono tabular-nums">
-					24 h <span className="text-[#776e62]">scheduled</span>
-				</span>
 			</div>
 		</div>
 	);
 }
 
 /* ------------------------------------------------------------------ */
+/* How it works: bento                                                */
+/* ------------------------------------------------------------------ */
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-	return (
-		<h2 className={`${DISPLAY} text-[36px] leading-[1.05] font-semibold md:text-[48px]`}>{children}</h2>
-	);
-}
+const PICKER: { day: string; pick: Avail }[] = [
+	{ day: "Mon 21", pick: "am" },
+	{ day: "Tue 22", pick: "all" },
+	{ day: "Wed 23", pick: "na" },
+	{ day: "Thu 24", pick: "pm" },
+	{ day: "Fri 25", pick: "na" },
+];
 
 function HowItWorks() {
-	const steps = [
-		{
-			title: "Sign in with Google",
-			desc: "Use your Google work account. New team members are approved by a manager before their first week.",
-		},
-		{
-			title: "Mark your availability",
-			desc: "For each open week, pick morning, afternoon, whole day or not available, and set the hours you want to work.",
-		},
-		{
-			title: "Get your shifts",
-			desc: "When the planning is published, your store, dates and times arrive in your inbox and on your planning page.",
-		},
-	];
 	return (
-		<section id="how" className="scroll-mt-20">
-			<div className="mx-auto grid w-full max-w-6xl gap-10 px-6 py-24 md:px-8 lg:grid-cols-[1fr_1.4fr] lg:gap-16 lg:py-32">
-				<div>
-					<SectionTitle>How a week works</SectionTitle>
-					<p className="mt-4 max-w-sm text-[15px] leading-[24px] text-[#5e554a]">
-						Three steps, once a week. Your availability stays editable until the week closes.
+		<section id="how" className="scroll-mt-6">
+			<div className="mx-auto w-full max-w-[1400px] px-6 pt-40 pb-24 md:px-10 lg:pt-44">
+				<div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+					<h2 className="max-w-xl text-[40px] leading-[1.02] font-medium tracking-[-0.03em] md:text-[56px]">
+						How a week works
+					</h2>
+					<p className="max-w-sm text-[16px] leading-[24px] text-[#5f544b]">
+						Three steps, once a week. Your availability stays editable until the manager closes the
+						week.
 					</p>
-					<div className="mt-6 flex flex-wrap gap-2">
-						<Chip kind="am" />
-						<Chip kind="pm" />
-						<Chip kind="all" />
-						<Chip kind="na" />
-					</div>
 				</div>
-				<ol className="border-t border-[#1f1b16]/[0.12]">
-					{steps.map((s, i) => (
-						<li
-							key={s.title}
-							className="grid grid-cols-[40px_1fr] gap-4 border-b border-[#1f1b16]/[0.12] py-6"
-						>
-							<span className="font-mono text-[13px] text-[#8a6424] tabular-nums">
-								{String(i + 1).padStart(2, "0")}
-							</span>
-							<div>
-								<h3 className="text-[18px] font-medium">{s.title}</h3>
-								<p className="mt-1 text-[15px] leading-[24px] text-[#5e554a]">{s.desc}</p>
+
+				<div className="mt-12 grid gap-3 lg:grid-cols-3 lg:grid-rows-2">
+					{/* 02 big ember card */}
+					<article
+						className="flex flex-col justify-between gap-10 rounded-[24px] p-6 text-[#fff4ec] md:p-8 lg:col-span-2 lg:row-span-2"
+						style={{ background: "linear-gradient(135deg, #7a2410 0%, #b13d17 55%, #c4471b 100%)" }}
+					>
+						<div className="max-w-md">
+							<span className="text-[13px] text-[#f6c3a4] tabular-nums">02</span>
+							<h3 className="mt-2 text-[28px] leading-tight font-medium tracking-[-0.02em]">
+								Mark your availability
+							</h3>
+							<p className="mt-2 text-[15px] leading-[24px] text-[#f6c3a4]">
+								For each open week, pick morning, afternoon, whole day or not available, and set
+								the hours you want to work.
+							</p>
+						</div>
+						<div className="rounded-[16px] bg-[#fdfbf8] p-2 text-[#1a120d]">
+							<div className="flex items-center justify-between px-3 py-2 text-[13px]">
+								<span className="font-medium">Week 52</span>
+								<span className="text-[#7d7166]">Target 24 h</span>
 							</div>
-						</li>
-					))}
-				</ol>
+							<ul>
+								{PICKER.map((r) => (
+									<li
+										key={r.day}
+										className="flex items-center justify-between gap-3 border-t border-[#1a120d]/[0.06] px-3 py-2.5"
+									>
+										<span className="text-[14px] tabular-nums">{r.day}</span>
+										<div className="flex gap-1.5">
+											{(["am", "pm", "all", "na"] as Avail[]).map((k) =>
+												k === r.pick ? (
+													<Chip key={k} kind={k} size="md" />
+												) : (
+													<span
+														key={k}
+														className="hidden h-7 items-center rounded-full px-3 text-[13px] text-[#9a9084] sm:inline-flex"
+													>
+														{CHIP[k].label}
+													</span>
+												)
+											)}
+										</div>
+									</li>
+								))}
+							</ul>
+						</div>
+					</article>
+
+					{/* 01 */}
+					<article className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#fdfbf8] p-6 md:p-8">
+						<span className="text-[13px] text-[#a0401a] tabular-nums">01</span>
+						<div>
+							<h3 className="text-[22px] leading-tight font-medium tracking-[-0.02em]">
+								Sign in with Google
+							</h3>
+							<p className="mt-2 text-[15px] leading-[24px] text-[#5f544b]">
+								Use your work account. New team members are approved by a manager before their
+								first week.
+							</p>
+						</div>
+					</article>
+
+					{/* 03 */}
+					<article className="flex flex-col justify-between gap-8 rounded-[24px] bg-[#1a120d] p-6 text-[#fff4ec] md:p-8">
+						<div className="flex items-center gap-3 rounded-[12px] bg-white/[0.06] p-3">
+							<Mail className="h-[18px] w-[18px] shrink-0 text-[#f6c3a4]" strokeWidth={1.5} />
+							<div className="min-w-0 text-[13px]">
+								<div className="truncate font-medium">Your planning for week 52</div>
+								<div className="truncate text-[#b3a597]">4 shifts · 24 h · Galerie de la Reine, Grand-Place</div>
+							</div>
+						</div>
+						<div>
+							<span className="text-[13px] text-[#f6c3a4] tabular-nums">03</span>
+							<h3 className="mt-2 text-[22px] leading-tight font-medium tracking-[-0.02em]">
+								Get your shifts
+							</h3>
+							<p className="mt-2 text-[15px] leading-[24px] text-[#b3a597]">
+								When the planning is published, your store, dates and times arrive in your inbox.
+							</p>
+						</div>
+					</article>
+				</div>
 			</div>
 		</section>
 	);
 }
 
+/* ------------------------------------------------------------------ */
+/* Install                                                            */
 /* ------------------------------------------------------------------ */
 
 function Install() {
 	const steps = [
 		{ icon: Share, title: "Tap Share", desc: "The share icon at the bottom of Safari" },
 		{ icon: SquarePlus, title: "Add to Home Screen", desc: "Scroll the share sheet to find it" },
-		{ icon: null, title: "Tap Add", desc: "The Neuhaus icon appears on your Home Screen" },
+		{ icon: null, title: "Tap Add", desc: "The Neuhaus icon lands on your Home Screen" },
 	];
 	return (
-		<section id="install" className="scroll-mt-20 px-3 md:px-4">
-			<div className="mx-auto grid w-full max-w-[1400px] items-center gap-10 rounded-[28px] bg-[#eee6d8] px-6 py-16 md:px-12 lg:grid-cols-2 lg:gap-16 lg:px-16 lg:py-20">
-				<div className="max-w-md">
-					<SectionTitle>Keep it on your Home Screen</SectionTitle>
-					<p className="mt-4 text-[15px] leading-[24px] text-[#5e554a]">
-						Open this page in Safari on your iPhone, then follow these three steps. The planner
-						opens full screen, like an app.
-					</p>
-				</div>
-				<ol className="flex flex-col gap-2">
-					{steps.map((s, i) => (
-						<li
-							key={s.title}
-							className="flex items-center gap-4 rounded-[14px] bg-[#fdfbf7] px-4 py-4"
-						>
-							<span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-[#1f1b16]/[0.08] bg-white">
-								{s.icon ? (
-									<s.icon className="h-[18px] w-[18px] text-[#5e554a]" strokeWidth={1.5} />
-								) : (
-									<Image src="/neuhausSmall.png" alt="" width={22} height={22} />
-								)}
-							</span>
-							<div className="min-w-0">
-								<div className="text-[15px] font-medium">
-									<span className="mr-2 font-mono text-[12px] text-[#8a6424]">{i + 1}</span>
-									{s.title}
+		<section id="install" className="scroll-mt-6">
+			<div className="mx-auto w-full max-w-[1400px] px-6 md:px-10">
+				<div className="grid gap-10 rounded-[28px] bg-[#fdfbf8] p-6 md:p-10 lg:grid-cols-[1fr_1.2fr] lg:gap-16 lg:p-14">
+					<div>
+						<h2 className="text-[40px] leading-[1.02] font-medium tracking-[-0.03em] md:text-[56px]">
+							One tap away
+						</h2>
+						<p className="mt-4 max-w-sm text-[16px] leading-[24px] text-[#5f544b]">
+							Open this page in Safari on your iPhone and add it to your Home Screen. It opens full
+							screen, like an app.
+						</p>
+					</div>
+					<ol className="flex flex-col">
+						{steps.map((s, i) => (
+							<li
+								key={s.title}
+								className="flex items-center gap-4 border-b border-[#1a120d]/[0.08] py-5 first:pt-0 last:border-b-0 last:pb-0"
+							>
+								<span className="w-6 text-[13px] text-[#a0401a] tabular-nums">0{i + 1}</span>
+								<span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f3efe9]">
+									{s.icon ? (
+										<s.icon className="h-[18px] w-[18px] text-[#5f544b]" strokeWidth={1.5} />
+									) : (
+										<Image src="/neuhausSmall.png" alt="" width={22} height={22} />
+									)}
+								</span>
+								<div className="min-w-0">
+									<div className="text-[17px] font-medium">{s.title}</div>
+									<div className="text-[14px] text-[#5f544b]">{s.desc}</div>
 								</div>
-								<div className="text-[14px] text-[#5e554a]">{s.desc}</div>
-							</div>
-						</li>
-					))}
-				</ol>
+							</li>
+						))}
+					</ol>
+				</div>
 			</div>
 		</section>
 	);
 }
 
 /* ------------------------------------------------------------------ */
+/* Support: editorial paragraph with inline links                     */
+/* ------------------------------------------------------------------ */
+
+function InlineLink({ children }: { children: React.ReactNode }) {
+	return (
+		<Link
+			href="/support"
+			className="rounded-[10px] px-1 underline decoration-[#a0401a] decoration-2 underline-offset-[6px] transition-colors hover:bg-[#1a120d] hover:text-[#fff4ec] hover:decoration-transparent"
+		>
+			{children}
+		</Link>
+	);
+}
 
 function Support() {
-	const kinds = [
-		{
-			icon: Bug,
-			title: "Report a bug",
-			desc: "Something broke or showed the wrong thing. Say what you were doing just before.",
-		},
-		{
-			icon: MessageSquare,
-			title: "Share feedback",
-			desc: "Anything that felt clumsy, confusing or slow. Small annoyances count.",
-		},
-		{
-			icon: HelpCircle,
-			title: "Ask a question",
-			desc: "Not sure how something works? The answer stays where your team can find it.",
-		},
-	];
 	return (
-		<section id="support" className="scroll-mt-20">
-			<div className="mx-auto grid w-full max-w-6xl gap-10 px-6 py-24 md:px-8 lg:grid-cols-[1fr_1.4fr] lg:gap-16 lg:py-32">
-				<div>
-					<SectionTitle>Something off?</SectionTitle>
-					<p className="mt-4 max-w-sm text-[15px] leading-[24px] text-[#5e554a]">
-						Send it straight from the app. Reports are shared with your team, so you can see what
-						has already been raised, and replies land right under yours.
-					</p>
-					<div className="mt-8 flex flex-col items-start gap-2">
-						<Link
-							href="/support"
-							className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[#1f1b16] px-5 text-[15px] font-medium text-[#f6f1e8] transition-colors hover:bg-[#3a3128] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f1b16]"
-						>
-							Open support
-							<ArrowRight className="h-4 w-4" strokeWidth={1.5} />
-						</Link>
-						<span className="text-[13px] text-[#776e62]">
-							Sign in first. Every report is tied to your account
-						</span>
-					</div>
+		<section id="support" className="scroll-mt-6">
+			<div className="mx-auto w-full max-w-[1400px] px-6 py-28 md:px-10 lg:py-36">
+				<p className="max-w-4xl text-[28px] leading-[1.3] font-normal tracking-[-0.02em] md:text-[40px]">
+					Something broke? <InlineLink>Report a bug</InlineLink>. Something felt clumsy?{" "}
+					<InlineLink>Share feedback</InlineLink>. Not sure how it works?{" "}
+					<InlineLink>Ask a question</InlineLink>. Reports are shared with your team, and replies land
+					right under yours.
+				</p>
+				<div className="mt-10 flex flex-wrap items-center gap-4">
+					<Link
+						href="/support"
+						className="inline-flex h-12 items-center gap-2 rounded-full bg-[#1a120d] pr-5 pl-6 text-[15px] font-medium text-[#fff4ec] transition-colors hover:bg-[#3a2a20]"
+					>
+						Open support
+						<ArrowUpRight className="h-4 w-4" strokeWidth={1.5} />
+					</Link>
+					<span className="text-[13px] text-[#7d7166]">
+						Sign in first. Every report is tied to your account
+					</span>
 				</div>
-				<ul className="border-t border-[#1f1b16]/[0.12]">
-					{kinds.map((k) => (
-						<li
-							key={k.title}
-							className="grid grid-cols-[40px_1fr] gap-4 border-b border-[#1f1b16]/[0.12] py-6"
-						>
-							<k.icon className="mt-1 h-[18px] w-[18px] text-[#5e554a]" strokeWidth={1.5} />
-							<div>
-								<h3 className="text-[18px] font-medium">{k.title}</h3>
-								<p className="mt-1 text-[15px] leading-[24px] text-[#5e554a]">{k.desc}</p>
-							</div>
-						</li>
-					))}
-				</ul>
 			</div>
 		</section>
 	);
