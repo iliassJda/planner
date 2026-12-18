@@ -1,6 +1,6 @@
 import { Availability, DayAvailability, Shift, User, Week } from "./types";
 import { Sun, Sunset, Clock, X } from "lucide-react";
-import { addDays } from "date-fns";
+import { addDays, getISOWeek, getISOWeekYear } from "date-fns";
 
 const getInitials = (name: string) => {
   return name
@@ -206,6 +206,56 @@ function getWeekStartDate(weekNumber: number, year: number): Date {
   return addDays(mondayOfWeek1, (weekNumber - 1) * 7);
 }
 
+// ── Week identity ────────────────────────────────────────────────────────────
+// A Week's id ("2026-26") is unique; its label ("Week 26") repeats every year.
+// Anything that has to point at one specific week (URLs, the planner's
+// selection) uses the id. Labels are for display only.
+
+/** The id of the ISO week containing `date`, in the Week table's format ("2026-51"). */
+function isoWeekId(date: Date = new Date()): string {
+  return `${getISOWeekYear(date)}-${getISOWeek(date)}`;
+}
+
+/** "Week 26 · 2026": a label that stays unambiguous across years. */
+function weekLabelWithYear(week: Pick<Week, "week_label" | "year">): string {
+  return `${week.week_label} · ${week.year}`;
+}
+
+/**
+ * The week a schedule view should open on: the week containing today, else the
+ * most recent week that already started, else the earliest one.
+ */
+function pickDefaultWeek<W extends Pick<Week, "id" | "week_number" | "year">>(
+  weeks: W[],
+  today: Date = new Date(),
+): W | null {
+  if (weeks.length === 0) return null;
+  const current = weeks.find((w) => w.id === isoWeekId(today));
+  if (current) return current;
+  const start = (w: W) => getWeekStartDate(w.week_number, w.year).getTime();
+  const started = weeks.filter((w) => start(w) <= today.getTime());
+  if (started.length > 0) return started.reduce((a, b) => (start(b) > start(a) ? b : a));
+  return weeks.reduce((a, b) => (start(b) < start(a) ? b : a));
+}
+
+/**
+ * Resolve a week from a URL segment. New links carry the id ("2026-26"); older
+ * shared links carry the label ("Week 26"), which repeats each year, so for those
+ * take the week with that label closest to today.
+ */
+function findWeekByKey<W extends Pick<Week, "id" | "week_label" | "week_number" | "year">>(
+  weeks: W[],
+  key: string,
+  today: Date = new Date(),
+): W | null {
+  const byId = weeks.find((w) => w.id === key);
+  if (byId) return byId;
+  const sameLabel = weeks.filter((w) => w.week_label === key);
+  if (sameLabel.length === 0) return null;
+  const distance = (w: W) => Math.abs(getWeekStartDate(w.week_number, w.year).getTime() - today.getTime());
+  return sameLabel.reduce((a, b) => (distance(b) < distance(a) ? b : a));
+}
+
 function getAvailabilityForDate(
   date: Date,
   availabilityData: Availability[],
@@ -306,6 +356,10 @@ export {
   shiftHasBreak,
   netShiftHours,
   getWeekStartDate,
+  isoWeekId,
+  weekLabelWithYear,
+  pickDefaultWeek,
+  findWeekByKey,
   getAvailabilityForDate,
   getShiftWorkedHours,
   getShiftAbsenceHours,

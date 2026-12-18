@@ -76,6 +76,8 @@ import {
 	getShiftWorkedHours,
 	getShiftAbsenceHours,
 	shiftHasBreak,
+	pickDefaultWeek,
+	weekLabelWithYear,
 } from "@/help_functions";
 import { exportWeekToExcel } from "@/lib/export-excel";
 import { generatePlanning } from "@/action/generate-planning";
@@ -131,7 +133,9 @@ export type EmployeeRow = {
 export default function WeeklyPlanner() {
 	const user = useUser();
 
-	const [currentWeek, setCurrentWeek] = useState("null");
+	// The selected week's id ("2026-26"). Labels repeat every year, so selecting
+	// by label would let "Week 5" edit the wrong year's week.
+	const [currentWeekId, setCurrentWeekId] = useState("null");
 	const [weeks, setWeeks] = useState<Week[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [availabilityData, setAvailabilityData] = useState<Availability[]>([]);
@@ -162,8 +166,8 @@ export default function WeeklyPlanner() {
 
 	const handleCopyLink = () => {
 		const url =
-			currentWeek !== "null"
-				? `${window.location.origin}/planning/${encodeURIComponent(currentWeek)}`
+			weekObj
+				? `${window.location.origin}/planning/${weekObj.id}`
 				: `${window.location.origin}/planning`;
 		navigator.clipboard.writeText(url).then(() => {
 			setLinkCopied(true);
@@ -246,11 +250,12 @@ export default function WeeklyPlanner() {
 					getAllUsers(),
 					getAllShifts(),
 				]);
-				setWeeks(
-					weekData.sort((a, b) =>
-						a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
-					),
+				const sortedWeeks = weekData.sort((a, b) =>
+					a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
 				);
+				setWeeks(sortedWeeks);
+				// Open on this week rather than an empty "Select a week" screen.
+				setCurrentWeekId((cur) => (cur !== "null" ? cur : (pickDefaultWeek(sortedWeeks)?.id ?? "null")));
 				setAvailabilityData(avails);
 				setStores(storeData);
 				setSelectedStoreId((cur) => cur || storeData[0]?.id || 0);
@@ -266,7 +271,9 @@ export default function WeeklyPlanner() {
 
 	// ── Derived week data ──────────────────────────────────────────────────────
 
-	const weekObj = weeks.find((w) => w.week_label === currentWeek) ?? null;
+	const weekObj = weeks.find((w) => w.id === currentWeekId) ?? null;
+	// Display name of the selection, with the year ("Week 26 · 2026"); "null" when none.
+	const currentWeek = weekObj ? weekLabelWithYear(weekObj) : "null";
 	const weekDays = weekObj
 		? [0, 1, 2, 3, 4, 5, 6].map((i) =>
 				addDays(getWeekStartDate(weekObj.week_number, weekObj.year), i),
@@ -695,10 +702,10 @@ export default function WeeklyPlanner() {
 						<DropdownMenuContent className="w-56" align="start">
 							<DropdownMenuGroup>
 								<DropdownMenuLabel>Available weeks</DropdownMenuLabel>
-								<DropdownMenuRadioGroup value={currentWeek} onValueChange={setCurrentWeek}>
+								<DropdownMenuRadioGroup value={currentWeekId} onValueChange={setCurrentWeekId}>
 									{weeks.map((w) => (
-										<DropdownMenuRadioItem key={w.id} value={w.week_label}>
-											{w.week_label}
+										<DropdownMenuRadioItem key={w.id} value={w.id}>
+											{weekLabelWithYear(w)}
 										</DropdownMenuRadioItem>
 									))}
 								</DropdownMenuRadioGroup>
@@ -753,7 +760,8 @@ export default function WeeklyPlanner() {
 						size="sm"
 						onClick={() =>
 							exportWeekToExcel({
-								currentWeek,
+								// Sheet and file name: "Week 26 2026" (Excel sheet names can't hold every symbol).
+								currentWeek: weekObj ? `${weekObj.week_label} ${weekObj.year}` : currentWeek,
 								weekDays,
 								employeeRows,
 								stores,
