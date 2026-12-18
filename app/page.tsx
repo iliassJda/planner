@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight } from "lucide-react";
+import { Share, SquarePlus, Bug, MessageSquare, HelpCircle, ArrowRight, Bell, GripVertical, CalendarCheck, FileSpreadsheet, Link2 } from "lucide-react";
 import { login } from "@/action/authentication";
 import "./landing.css";
 import LandingReveal from "./landing-reveal";
@@ -21,6 +21,7 @@ export default function Home() {
 			<Hero />
 			<LandingReveal />
 			<How />
+			<BothSides />
 			<InstallAndSupport />
 			<footer className="mx-auto flex max-w-[1240px] flex-col gap-2 border-t border-white/[0.08] px-6 py-8 text-[13px] text-[#927f70] sm:flex-row sm:justify-between md:px-8">
 				<span>© Plannez · Iliass Jdaoudi</span>
@@ -242,7 +243,7 @@ const CHIP: Record<Avail, { label: string; cls: string }> = {
 function How() {
 	return (
 		<section id="how" className="scroll-mt-16">
-			<div className="mx-auto max-w-[1240px] px-6 pt-48 pb-24 md:px-8">
+			<div className="mx-auto max-w-[1240px] px-6 pt-40 pb-20 md:px-8">
 				<h2 data-reveal className="text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
 					How a week works
 				</h2>
@@ -289,6 +290,125 @@ function Step({ i, n, title, desc, children }: { i: number; n: string; title: st
 			</div>
 			<div className="md:justify-self-end">{children}</div>
 		</li>
+	);
+}
+
+/* ------------------------------------------------------------------ */
+
+// same week as the hero grid: your four shifts add up to 24 h
+const MY_SHIFTS = [
+	{ day: "Mon 21", store: "Galerie de la Reine", time: "09:30–13:30" },
+	{ day: "Tue 22", store: "Grand-Place", time: "10:00–18:00" },
+	{ day: "Thu 24", store: "Galerie de la Reine", time: "14:00–18:00" },
+	{ day: "Sat 26", store: "Grand-Place", time: "10:00–18:00" },
+];
+
+const TEAM: { name: string; days: (Avail | null)[] }[] = [
+	{ name: "Imane", days: ["am", "all", "all", "am", null, "all", "na"] },
+	{ name: "Lotte", days: ["all", "na", "all", "all", null, "pm", "all"] },
+	{ name: "Sara", days: ["all", "na", "pm", "all", null, "all", "na"] },
+	{ name: "Tom", days: ["na", "am", "am", "na", null, "pm", "all"] },
+	{ name: "Yanis", days: ["pm", "na", "pm", "na", null, "all", "na"] },
+];
+
+function BothSides() {
+	return (
+		<section className="mx-auto max-w-[1240px] px-6 pb-24 md:px-8">
+			<div data-reveal className="max-w-2xl">
+				<h2 className="text-[36px] leading-[1.05] font-medium tracking-[-0.03em] md:text-[48px]">
+					Both sides of the counter
+				</h2>
+				<p className="mt-3 text-[17px] leading-[27px] text-[#b8a698]">
+					Students see only their own week. Managers see everyone&apos;s availability and build the planning from it.
+				</p>
+			</div>
+
+			<div className="mt-12 grid gap-3 lg:grid-cols-[1fr_1.35fr]">
+				{/* student */}
+				<div data-reveal className="flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+					<span className="text-[13px] text-[#927f70]">For students</span>
+					<h3 className="mt-1 text-[24px] leading-tight font-medium tracking-[-0.02em]">Your shifts, in one list</h3>
+
+					<div className="mt-6 flex items-center gap-3 rounded-[10px] border border-white/[0.08] bg-[#2c1f16] px-3 py-2.5">
+						<Bell className="h-4 w-4 shrink-0 text-[#cd7e5f]" strokeWidth={1.5} />
+						<div className="min-w-0 flex-1 text-[13px]">
+							<div className="font-medium">Week 52 is published</div>
+							<div className="truncate text-[#927f70]">Your planning is ready to view</div>
+						</div>
+						<span className="font-mono text-[11px] text-[#927f70]">now</span>
+					</div>
+
+					<ul className="mt-3 flex flex-col">
+						{MY_SHIFTS.map((s) => (
+							<li key={s.day} className="grid grid-cols-[56px_1fr_auto] items-center gap-3 border-b border-white/[0.06] py-3 last:border-0">
+								<span className="text-[13px] text-[#927f70]">{s.day}</span>
+								<span className="truncate text-[14px]">{s.store}</span>
+								<span className="font-mono text-[12px] text-[#b8a698] tabular-nums">{s.time}</span>
+							</li>
+						))}
+					</ul>
+					<div className="mt-auto flex justify-between pt-4 text-[13px] text-[#927f70]">
+						<span>4 shifts · 2 stores</span>
+						<span className="font-mono tabular-nums">
+							<span className="text-[#cd7e5f]">24 h</span> of 24 h
+						</span>
+					</div>
+				</div>
+
+				{/* manager */}
+				<div data-reveal style={{ "--d": "120ms" } as React.CSSProperties} className="flex flex-col rounded-[16px] border border-white/[0.08] bg-[#22170f] p-6 md:p-8">
+					<span className="text-[13px] text-[#927f70]">For managers</span>
+					<h3 className="mt-1 text-[24px] leading-tight font-medium tracking-[-0.02em]">Everyone&apos;s week at a glance</h3>
+
+					<div className="mt-6 overflow-x-auto rounded-[10px] border border-white/[0.08]">
+						<table className="w-full min-w-[300px] border-collapse text-left">
+							<thead>
+								<tr className="text-[11px] text-[#927f70]">
+									<th className="px-3 py-2 font-normal">Week 52</th>
+									{DAYS.map((d, i) => (
+										<th key={d} className={`px-0.5 py-2 text-center font-normal ${i === CLOSED ? "text-[#6b594b]" : ""}`}>
+											{d.slice(0, 2)}
+										</th>
+									))}
+								</tr>
+							</thead>
+							<tbody>
+								{TEAM.map((m) => (
+									<tr key={m.name} className="border-t border-white/[0.06]">
+										<td className="px-3 py-1.5 text-[13px]">{m.name}</td>
+										{m.days.map((a, i) => (
+											<td key={i} className="px-0.5 py-1.5 text-center">
+												{a === null ? (
+													<span className="text-[11px] text-[#6b594b]">–</span>
+												) : (
+													<span className={`inline-flex h-6 w-8 items-center justify-center rounded-[6px] font-mono text-[10px] ${CHIP[a].cls}`}>
+														{CHIP[a].label}
+													</span>
+												)}
+											</td>
+										))}
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+
+					<ul className="mt-6 grid gap-x-6 gap-y-3 text-[14px] sm:grid-cols-2">
+						{[
+							{ icon: CalendarCheck, t: "Draft the week from availability" },
+							{ icon: GripVertical, t: "Move shifts by drag and drop" },
+							{ icon: FileSpreadsheet, t: "Export the planning to Excel" },
+							{ icon: Link2, t: "Share a link to the week" },
+						].map((f) => (
+							<li key={f.t} className="flex items-center gap-2.5">
+								<f.icon className="h-4 w-4 shrink-0 text-[#b8a698]" strokeWidth={1.5} />
+								<span>{f.t}</span>
+							</li>
+						))}
+					</ul>
+				</div>
+			</div>
+		</section>
 	);
 }
 
