@@ -64,7 +64,7 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 | `/(user)/dashboard`        | Students submit/edit their weekly availability                        |
 | `/(user)/planning`         | Students view their published schedule                                |
 | `/(admin)/admin`           | Admin creates/activates/deactivates weeks for availability collection |
-| `/(admin)/admin/maker`     | Drag-and-drop weekly shift planner + AI generation                    |
+| `/(admin)/admin/maker`     | Weekly shift planner (click a day to edit) + AI generation                   |
 | `/(admin)/admin/all-users` | Approve users, change roles, assign stores                            |
 | `/(admin)/admin/data`      | Export availability data as CSV                                       |
 | `/planning/[weekLabel]`    | Public per-week planning view (navigable by week label)               |
@@ -84,6 +84,6 @@ Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notific
 
 ### UI Components
 
-shadcn/ui (`components/ui/`) built on Radix UI primitives with Tailwind CSS v4. Toast notifications use `sonner`. The weekly planner uses `react-dnd` for drag-and-drop shift assignment. Date utilities use `date-fns`.
+shadcn/ui (`components/ui/`) built on Radix UI primitives with Tailwind CSS v4. Toast notifications use `sonner`. The weekly planner edits shifts through a per-day dialog (`react-dnd` is installed but unused). Date utilities use `date-fns`.
 
 `help_functions.ts` contains shared pure functions: `getWeekStartDate` (ISO week calculation), `getAvailabilityForDate`, `AVAILABILITY_STYLES`, and others used across both admin and user views.
