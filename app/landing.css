@@ -26,6 +26,15 @@
 	}
 }
 
+@keyframes lp-settle {
+	from {
+		transform: rotateX(9deg) scale(0.97);
+	}
+	to {
+		transform: none;
+	}
+}
+
 /* your shifts: placed as plain cells, then they take the copper */
 @keyframes lp-you {
 	from {
@@ -81,6 +90,20 @@
 	.lp-late {
 		animation: lp-fade 400ms var(--lp-ease) both;
 		animation-delay: var(--d, 1600ms);
+	}
+
+	/* the week window sits tilted back a touch and settles flat
+	   over the first 360px of scroll, like a lid opening */
+	@supports (animation-timeline: scroll()) {
+		.lp-window {
+			perspective: 1600px;
+		}
+		.lp-tilt {
+			transform-origin: 50% 0%;
+			animation: lp-settle linear both;
+			animation-timeline: scroll(root);
+			animation-range: 0px 360px;
+		}
 	}
 
 	/* sections reveal as they scroll into view (where supported) */

@@ -142,7 +142,7 @@ function cellDelay(row: number, col: number) {
 
 function WeekWindow() {
 	return (
-		<div className="overflow-hidden rounded-[16px] border border-white/[0.08] bg-[#22170f] shadow-[0_40px_80px_-40px_rgba(0,0,0,0.8)]">
+		<div className="lp-tilt overflow-hidden rounded-[16px] border border-white/[0.08] bg-[#22170f] shadow-[0_40px_80px_-40px_rgba(0,0,0,0.8)]">
 			{/* window bar */}
 			<div className="flex h-12 items-center justify-between border-b border-white/[0.06] px-4">
 				<div className="flex items-center gap-3">
