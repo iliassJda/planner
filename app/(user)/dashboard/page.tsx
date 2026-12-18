@@ -195,7 +195,12 @@ export default function Dashboard() {
         hours: templateHours,
         comment: templateComment,
       };
-      await saveAvailabilityTemplate(record);
+      // The server returns null when the database rejects the write; without
+      // this check the success toast below would show for a failed save.
+      const templateResult = await saveAvailabilityTemplate(record);
+      if (!templateResult || templateResult.length === 0) {
+        throw new Error("Your template was not saved. Please try again.");
+      }
       // Enabling can retroactively fill already-open weeks (see
       // applyTemplateToOpenWeeks), so the pending/submitted week lists need
       // refreshing too, not just the template card itself.
@@ -274,7 +279,10 @@ export default function Dashboard() {
       };
 
       // console.log("Submitting availability:", availability);
-      await insertAvailability(availability);
+      const saved = await insertAvailability(availability);
+      if (!saved || saved.length === 0) {
+        throw new Error("Your availability was not saved. Please try again.");
+      }
 
       // Refetch data to update both completed and active weeks
       await fetchData();
@@ -338,7 +346,10 @@ export default function Dashboard() {
         comment: weekComments[editingSubmittedWeek.week_id] || "",
       };
 
-      await updateAvailability(updatedAvailability);
+      const updated = await updateAvailability(updatedAvailability);
+      if (!updated || updated.length === 0) {
+        throw new Error("Your changes were not saved. Please try again.");
+      }
 
       // Refetch data to update the display
       await fetchData();
