@@ -1,5 +1,6 @@
 import type { DayAvailability, Shift, Store, TimetableEntry, User } from "@/types";
 import { netShiftHours } from "@/help_functions";
+import { shiftFitsAvailability, type ShiftSlots, type ShiftWindow } from "@/lib/shift-slots";
 
 /**
  * Pure logic behind the planner's quick-fill actions and its save bookkeeping.
@@ -8,39 +9,12 @@ import { netShiftHours } from "@/help_functions";
  * the manager already entered, and nothing reaches the database until they save.
  */
 
-/** Shifts starting at or after this count as afternoon, same as the AI planner. */
-const AFTERNOON_FROM = "14:00";
-/** Latest end seen on the manager's own morning shifts. */
-const MORNING_UNTIL = "16:30";
-
-type ShiftWindow = { start: string; end: string };
-
-/** Windows taken from the manager's past plannings (see action/generate-planning.ts). */
-const REGULAR_WINDOW: ShiftWindow = { start: "09:30", end: "17:30" };
-const STUDENT_WINDOWS: Record<DayAvailability, ShiftWindow> = {
-	morning: { start: "09:30", end: "13:30" },
-	afternoon: { start: "16:00", end: "21:00" },
-	whole_day: { start: "10:45", end: "19:15" },
-	not_available: REGULAR_WINDOW,
-};
-
 /** The times a new shift should start from, given what the person said they can do. */
-export function suggestedWindow(availability: DayAvailability | undefined): ShiftWindow {
-	return availability ? STUDENT_WINDOWS[availability] : REGULAR_WINDOW;
-}
-
-// Times are zero-padded "HH:MM", so comparing them as strings is safe.
-function fitsAvailability(availability: DayAvailability | undefined, start: string, end: string) {
-	switch (availability) {
-		case "whole_day":
-			return true;
-		case "morning":
-			return start < AFTERNOON_FROM && end <= MORNING_UNTIL;
-		case "afternoon":
-			return start >= AFTERNOON_FROM;
-		default:
-			return false;
-	}
+export function suggestedWindow(
+	availability: DayAvailability | undefined,
+	slots: ShiftSlots,
+): ShiftWindow {
+	return availability && availability !== "not_available" ? slots[availability] : slots.regular;
 }
 
 /** The parts of a planner row that quick fill needs. */
@@ -148,7 +122,8 @@ export function copyPreviousWeek({
 	shifts,
 	weekDayKeys,
 	previousDayKeys,
-}: FillInput & { previousDayKeys: string[] }) {
+	slots,
+}: FillInput & { previousDayKeys: string[]; slots: ShiftSlots }) {
 	const occupied = occupiedSlots(shifts);
 	const storeIds = new Set(stores.map((s) => s.id));
 	const rowByEmail = new Map(rows.map((r) => [r.user.email, r]));
@@ -169,7 +144,12 @@ export function copyPreviousWeek({
 		if (occupied.has(slot(shift.email, dayKey))) continue;
 		if (
 			row.user.role !== "fix" &&
-			!fitsAvailability(row.days[dayKey]?.availability, shift.start_time, shift.end_time)
+			!shiftFitsAvailability(
+				row.days[dayKey]?.availability,
+				shift.start_time,
+				shift.end_time,
+				slots,
+			)
 		) {
 			unavailable++;
 			continue;

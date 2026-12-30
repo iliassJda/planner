@@ -1,9 +1,17 @@
 "use server";
 
 import { GoogleGenAI } from "@google/genai";
-import type { Store, Shift } from "@/types";
+import type { DayAvailability, Store, Shift } from "@/types";
 import { isOtherStore, netShiftHours } from "@/help_functions";
-import { logAiGeneration } from "@/action/supabase";
+import { getShiftSlots, logAiGeneration } from "@/action/supabase";
+import {
+  DEFAULT_SHIFT_SLOTS,
+  SHIFT_SLOTS,
+  SHIFT_SLOT_LABELS,
+  sameWindow,
+  startFitsAvailability,
+  type ShiftSlots,
+} from "@/lib/shift-slots";
 import { requireAdmin } from "@/lib/auth-guards";
 
 type TimetableEntry = {
@@ -78,9 +86,6 @@ const MODEL = "gemini-2.5-flash";
  */
 const THINKING_BUDGET: number | null = 0;
 
-/** Shifts starting at or after this count as afternoon. */
-const AFTERNOON_CUTOFF_MIN = 14 * 60;
-
 const SYSTEM_PROMPT = `You are a staff scheduling assistant for Neuhaus chocolate shops in Brussels.
 
 Your job is to generate a weekly shift schedule. You will receive:
@@ -146,6 +151,25 @@ Return a JSON array of shift objects. Each object must have exactly these fields
 
 Return ONLY the JSON array, no markdown, no explanation.`;
 
+/**
+ * Hours the manager chose themselves outrank the measured windows in rule 5.
+ * Empty while everything is on its default, so the benchmarked prompt is unchanged.
+ */
+function chosenHours(slots: ShiftSlots): string {
+  const changed = SHIFT_SLOTS.filter((s) => !sameWindow(slots[s], DEFAULT_SHIFT_SLOTS[s]));
+  if (changed.length === 0) return "";
+  const lines = changed.map(
+    (s) =>
+      `- ${s === "regular" ? "Fix staff" : `Student ${SHIFT_SLOT_LABELS[s].toLowerCase()}`}: ${slots[s].start}–${slots[s].end}`,
+  );
+  return `
+
+The manager has set these standard hours. For these groups they REPLACE the windows
+listed in rule 5, so use them instead. FIXED timetable days still keep their own times,
+and FLEXIBLE days are still sized to reach the contract hours.
+${lines.join("\n")}`;
+}
+
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /**
@@ -158,12 +182,7 @@ function fallbackDayCount(contractHours: number | null): number {
   return Math.min(5, Math.max(2, Math.round(contractHours / 8)));
 }
 
-function toMinutes(hhmm: string): number {
-  const [h, m] = (hhmm || "").split(":").map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function formatFixUser(u: FixUser, weekDayKeys: string[]): string {
+function formatFixUser(u: FixUser, weekDayKeys: string[], slots: ShiftSlots): string {
   const contractStr = u.contract_hours != null ? ` — contract: ${u.contract_hours}h/week` : "";
   const header = `- ${u.name} (${u.email}), default store_id: ${u.store_id ?? "none"}${contractStr}`;
 
@@ -198,7 +217,7 @@ function formatFixUser(u: FixUser, weekDayKeys: string[]): string {
     } else {
       lines.push(days);
       lines.push(
-        `  → No contract hours on record, so use a fix window from rule 5 (default 09:30–17:30) on the FLEXIBLE days.`,
+        `  → No contract hours on record, so use a fix window from rule 5 (default ${slots.regular.start}–${slots.regular.end}) on the FLEXIBLE days.`,
       );
     }
   }
@@ -221,6 +240,7 @@ function validateShifts(
   stores: Store[],
   fixUsers: FixUser[],
   studentAvailabilities: StudentAvailability[],
+  slots: ShiftSlots,
 ): { kept: GeneratedShift[]; warnings: string[] } {
   const validStoreIds = new Set(stores.map((s) => s.id));
   const studentByEmail = new Map(studentAvailabilities.map((s) => [s.email, s]));
@@ -243,9 +263,9 @@ function validateShifts(
     if (student) {
       const avail = student.days[g.shift_date];
       if (!avail || avail === "not_available") continue;
-      const start = toMinutes(g.start_time);
-      if (avail === "morning" && start >= AFTERNOON_CUTOFF_MIN) continue;
-      if (avail === "afternoon" && start < AFTERNOON_CUTOFF_MIN) continue;
+      // The model sometimes writes "9:30"; the comparison needs "09:30".
+      const start = g.start_time.padStart(5, "0");
+      if (!startFitsAvailability(avail as DayAvailability, start, slots)) continue;
     }
 
     // Recompute hours rather than trusting the model's arithmetic: it reliably
@@ -310,6 +330,7 @@ export async function generatePlanning({
   }
 
   const ai = new GoogleGenAI({ apiKey });
+  const slots = await getShiftSlots();
 
   // The "Other" store only means anything next to a free-text custom_store_name that an
   // admin types by hand, so the model must never pick it. Dropping it from the input
@@ -322,7 +343,7 @@ STORES:
 ${schedulableStores.map(formatStore).join("\n")}
 
 FIX EMPLOYEES (permanent staff — follow timetable exactly):
-${fixUsers.map((u) => formatFixUser(u, weekDayKeys)).join("\n")}
+${fixUsers.map((u) => formatFixUser(u, weekDayKeys, slots)).join("\n")}
 
 STUDENTS WITH AVAILABILITY:
 ${studentAvailabilities
@@ -346,7 +367,7 @@ Generate the schedule now.`;
       model: MODEL,
       contents: userMessage,
       config: {
-        systemInstruction: SYSTEM_PROMPT,
+        systemInstruction: SYSTEM_PROMPT + chosenHours(slots),
         ...(THINKING_BUDGET != null ? { thinkingConfig: { thinkingBudget: THINKING_BUDGET } } : {}),
       },
     });
@@ -384,6 +405,7 @@ Generate the schedule now.`;
       schedulableStores,
       fixUsers,
       studentAvailabilities,
+      slots,
     );
 
     await logAiGeneration({

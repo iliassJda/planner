@@ -74,7 +74,7 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 
 All database access goes through `action/supabase.ts` using `supabaseAdmin` (`utils/supabase/admin.ts`), which is a Supabase client created with the **service role key** — it bypasses Row Level Security entirely. Never use this client on the client side.
 
-Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`.
+Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`, `shift_slot` (hours per time slot; defaults in `lib/shift-slots.ts`).
 
 **Week ID format**: `"{year}-{weekNumber}"` (e.g., `"2025-42"`). This string is used as the primary key in the `Week` table and as a foreign key in `Availability`.
 
