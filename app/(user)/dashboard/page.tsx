@@ -2,21 +2,18 @@
 import { Fragment, useEffect, useState } from "react";
 import { useUser } from "@/context/user-context";
 import {
-  Calendar,
   CheckCircle2,
-  Clock,
   Send,
-  CalendarDays,
   Sun,
   Sunset,
   Calendar as CalendarIcon,
   X,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
-  MessageSquare,
   Lock,
 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -53,7 +50,8 @@ import {
   weeksFromNow,
 } from "@/help_functions";
 import ClosedWeekNote from "@/components/closed-week-note";
-import { format, addDays } from "date-fns";
+import AvailabilityForm from "@/components/availability-form";
+import { format, addDays, getISOWeek } from "date-fns";
 
 import { getInitials } from "@/help_functions";
 
@@ -106,6 +104,39 @@ const AVAILABILITY_OPTIONS = [
   },
 ];
 
+function TemplateSummary({ template }: { template: AvailabilityTemplate }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {DAYS.map((day, index) => {
+        const value = template[day];
+        const option =
+          AVAILABILITY_OPTIONS.find((opt) => opt.value === value) ??
+          AVAILABILITY_OPTIONS[0];
+        return (
+          <div
+            key={day}
+            title={`${DAY_LABELS[index]}: ${option.label}`}
+            className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold",
+              value === "not_available"
+                ? "border-muted text-muted-foreground"
+                : `${option.bg} ${option.border} ${option.color}`,
+            )}
+          >
+            {DAY_LABELS[index][0]}
+          </div>
+        );
+      })}
+      {template.hours > 0 && (
+        <span className="ml-1 text-sm text-muted-foreground">{template.hours}h / week</span>
+      )}
+      {template.comment && (
+        <span className="w-full truncate text-sm text-muted-foreground">{template.comment}</span>
+      )}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const user = useUser();
   // console.log("User in Dashboard:", user);
@@ -123,7 +154,7 @@ export default function Dashboard() {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [editingWeek, setEditingWeek] = useState<string | null>(null);
   const [editingSubmittedWeek, setEditingSubmittedWeek] = useState<Availability | null>(null);
-  // Week waiting for the student to confirm hours without any available day.
+  // Week waiting for the student to confirm it has no available day.
   const [confirmNoDaysWeek, setConfirmNoDaysWeek] = useState<string | null>(null);
   const [expandedWeeks, setExpandedWeeks] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -227,18 +258,6 @@ export default function Dashboard() {
   };
 
   const currentDate = new Date();
-  const formattedDate = currentDate.toLocaleDateString("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-
-  const getWeekNumber = (date: Date) => {
-    const startOfYear = new Date(date.getFullYear(), 0, 1);
-    const days = Math.floor((date.getTime() - startOfYear.getTime()) / (24 * 60 * 60 * 1000));
-    return Math.ceil((days + startOfYear.getDay() + 1) / 7);
-  };
 
   const handleDayToggle = (weekId: string, day: string, availability: DayAvailability) => {
     setAvailabilities((prev) => ({
@@ -258,17 +277,16 @@ export default function Dashboard() {
   const canSubmitWeek = (weekId: string) =>
     !needsDesiredHours(weekId) || (weekHours[weekId] || 0) > 0;
 
-  // Asking for hours with every day unavailable is usually a forgotten day, so
-  // ask first. Sending stays possible: some students explain it in a comment.
-  const hasHoursWithoutDays = (weekId: string) =>
-    (weekHours[weekId] || 0) > 0 && !hasAnyAvailability(availabilities[weekId]);
+  // A week without any available day can be a forgotten day or a form sent by
+  // accident, so ask first. Sending stays possible: some weeks are really off.
+  const hasNoDays = (weekId: string) => !hasAnyAvailability(availabilities[weekId]);
 
   const handleSubmitAvailability = async (weekId: string, confirmed = false) => {
     if (!canSubmitWeek(weekId)) {
       toast.error("Please enter how many hours you'd like to work this week.");
       return;
     }
-    if (!confirmed && hasHoursWithoutDays(weekId)) {
+    if (!confirmed && hasNoDays(weekId)) {
       setConfirmNoDaysWeek(weekId);
       return;
     }
@@ -306,6 +324,7 @@ export default function Dashboard() {
       // Refetch data to update both completed and active weeks
       await fetchData();
 
+      setEditingWeek(null);
       setSubmittedWeeks((prev) => new Set([...prev, weekId]));
       toast.success(`Availability submitted for Week ${weekId.split("-")[1]}`);
     } catch (error) {
@@ -349,7 +368,7 @@ export default function Dashboard() {
       return;
     }
 
-    if (!confirmed && hasHoursWithoutDays(editingSubmittedWeek.week_id)) {
+    if (!confirmed && hasNoDays(editingSubmittedWeek.week_id)) {
       setConfirmNoDaysWeek(editingSubmittedWeek.week_id);
       return;
     }
@@ -395,23 +414,6 @@ export default function Dashboard() {
     ).length;
   };
 
-  const getAvailabilitySummary = (weekId: string) => {
-    const weekAvailability = availabilities[weekId] || {};
-    const summary: Record<DayAvailability, number> = {
-      not_available: 0,
-      morning: 0,
-      afternoon: 0,
-      whole_day: 0,
-    };
-
-    DAYS.forEach((day) => {
-      const availability = weekAvailability[day] || "not_available";
-      summary[availability]++;
-    });
-
-    return summary;
-  };
-
   const toggleWeekExpansion = (weekId: string) => {
     setExpandedWeeks((prev) => {
       const newSet = new Set(prev);
@@ -442,618 +444,204 @@ export default function Dashboard() {
   // const completedWeeks =
   // console.log("Completed Weeks:", completedWeeks);
 
+  // The latest week sent before this one in which the student could work.
+  const getWeekToCopy = (week: Pick<Week, "week_number" | "year">) =>
+    currentAvailability
+      .filter(
+        (sent) =>
+          weeksFromNow(sent) < weeksFromNow(week) && getSubmittedWeekAvailabilityCount(sent) > 0,
+      )
+      .sort((a, b) => weeksFromNow(b) - weeksFromNow(a))[0];
+
+  const renderWeekForm = (week: Pick<Week, "id" | "week_number" | "year">) => {
+    const source = getWeekToCopy(week);
+    const sourceDays = source ? getSubmittedWeekAvailabilityCount(source) : 0;
+    return (
+      <AvailabilityForm
+        days={availabilities[week.id]}
+        hours={weekHours[week.id] || 0}
+        comment={weekComments[week.id] || ""}
+        hoursLabel="Hours you'd like this week"
+        dates={DAYS.map((_, index) => getDayDate(week.week_number, week.year, index))}
+        copyFrom={
+          source && {
+            label: `Same as week ${source.week_number} (${sourceDays} day${sourceDays !== 1 ? "s" : ""}, ${source.hours}h)`,
+            // The comment stays out: it is usually about that one week.
+            onCopy: () => {
+              setAvailabilities((prev) => ({
+                ...prev,
+                [week.id]: Object.fromEntries(DAYS.map((day) => [day, source[day]])),
+              }));
+              setWeekHours((prev) => ({ ...prev, [week.id]: source.hours }));
+            },
+          }
+        }
+        onDayChange={(day, availability) => handleDayToggle(week.id, day, availability)}
+        onHoursChange={(hours) => setWeekHours((prev) => ({ ...prev, [week.id]: hours }))}
+        onCommentChange={(comment) =>
+          setWeekComments((prev) => ({ ...prev, [week.id]: comment }))
+        }
+      />
+    );
+  };
+
   if (loading) {
     return <UserSkeleton />;
   }
 
   return (
-    <div className="flex flex-col gap-6 p-6">
+    <div className="flex flex-col gap-6 sm:p-6">
       {/* Welcome Header */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-4">
-          <Avatar className="h-16 w-16">
-            <AvatarImage src={user?.image} alt={user?.first_name} referrerPolicy="no-referrer" />
-            <AvatarFallback className="text-lg">
-              {user?.first_name ? getInitials(user.first_name) : "U"}
-            </AvatarFallback>
-          </Avatar>
-          <div>
-            <h1 className="text-2xl font-bold md:text-3xl">Welcome back, {user?.first_name}!</h1>
-            <p className="text-muted-foreground">{formattedDate}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/50 px-4 py-2">
-          <Calendar className="h-5 w-5" />
-          <span className="font-medium">Week {getWeekNumber(currentDate)}</span>
+      <div className="flex items-center gap-3 sm:gap-4">
+        <Avatar className="h-11 w-11 sm:h-16 sm:w-16">
+          <AvatarImage src={user?.image} alt={user?.first_name} referrerPolicy="no-referrer" />
+          <AvatarFallback className="text-lg">
+            {user?.first_name ? getInitials(user.first_name) : "U"}
+          </AvatarFallback>
+        </Avatar>
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold sm:text-3xl">Welcome back, {user?.first_name}!</h1>
+          <p className="text-sm text-muted-foreground sm:text-base">
+            {format(currentDate, "EEEE, MMMM d")} · Week {getISOWeek(currentDate)}
+          </p>
         </div>
       </div>
 
-      {/* Weekly Template */}
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-muted/50 p-2 text-primary">
-              <Repeat className="h-5 w-5" />
-            </div>
-            <div>
-              <CardTitle className="text-base">Weekly Template</CardTitle>
-              <CardDescription>Auto-fill new weeks from a recurring pattern</CardDescription>
-            </div>
-          </div>
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-3 py-1 text-xs font-medium",
-              template?.is_enabled
-                ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400"
-                : "bg-muted text-muted-foreground",
-            )}
-          >
-            {template?.is_enabled ? "Auto-fill on" : template ? "Auto-fill off" : "Not set up"}
-          </span>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {template ? (
-            (() => {
-              const savedTemplate = template;
-              return (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {DAYS.map((day, index) => {
-                    const value = savedTemplate[day];
-                    const option =
-                      AVAILABILITY_OPTIONS.find((opt) => opt.value === value) ??
-                      AVAILABILITY_OPTIONS[0];
-                    return (
-                      <div
-                        key={day}
-                        title={`${DAY_LABELS[index]}: ${option.label}`}
-                        className={cn(
-                          "flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold",
-                          value === "not_available"
-                            ? "border-muted text-muted-foreground"
-                            : `${option.bg} ${option.border} ${option.color}`,
-                        )}
-                      >
-                        {DAY_LABELS[index][0]}
-                      </div>
-                    );
-                  })}
-                  {savedTemplate.hours > 0 && (
-                    <span className="ml-1 text-sm text-muted-foreground">
-                      {savedTemplate.hours}h / week
-                    </span>
-                  )}
-                  {savedTemplate.comment && (
-                    <span className="w-full truncate text-sm text-muted-foreground">
-                      {savedTemplate.comment}
-                    </span>
-                  )}
-                </div>
-              );
-            })()
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              If your availability repeats every week, set it up once and new weeks will be filled
-              in for you automatically. You can always review and edit a filled-in week afterwards.
-            </p>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <div className="flex items-center gap-2">
-              <Switch
-                checked={template?.is_enabled ?? false}
-                disabled={savingTemplate}
-                onCheckedChange={(checked) => handleSaveTemplate(checked)}
-                aria-label="Toggle weekly auto-fill"
-              />
-              <span className="text-sm text-muted-foreground">Auto-fill new weeks</span>
-            </div>
-            <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
-              <DialogTrigger asChild>
-                <Button variant="outline" size="sm">
-                  {template ? "Edit Template" : "Set Up Template"}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle>Weekly Availability Template</DialogTitle>
-                  <DialogDescription>
-                    This pattern will be copied into every new week that gets created, as long as
-                    auto-fill is enabled. You can always review and edit a filled-in week
-                    afterwards.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4 mt-4">
-                  {DAYS.map((day, index) => {
-                    const currentAvailability = templateDays[day] || "not_available";
-                    return (
-                      <div key={day} className="border rounded-lg p-4 bg-card">
-                        <h4 className="font-semibold text-lg mb-3 flex items-center gap-2">
-                          <span className="text-primary">{DAY_LABELS[index]}</span>
-                          <span className="text-muted-foreground text-base font-normal">
-                            ({day.charAt(0).toUpperCase() + day.slice(1)})
-                          </span>
-                        </h4>
-                        <div className="grid gap-2">
-                          {AVAILABILITY_OPTIONS.map((option) => {
-                            const isSelected = currentAvailability === option.value;
-                            const Icon = option.icon;
-                            return (
-                              <button
-                                key={option.value}
-                                type="button"
-                                onClick={() => handleTemplateDayToggle(day, option.value)}
-                                className={cn(
-                                  "flex items-center gap-3 p-3 rounded-md border-2 transition-all duration-200 hover:shadow-md w-full text-left",
-                                  isSelected
-                                    ? `${option.bg} ${option.border} ring-2 ring-offset-2 ring-current ${option.color} shadow-md`
-                                    : "bg-muted/50 border-muted hover:border-muted-foreground/30",
-                                )}
-                              >
-                                <Icon
-                                  className={cn(
-                                    "h-5 w-5 flex-shrink-0",
-                                    isSelected ? option.color : "text-muted-foreground",
-                                  )}
-                                />
-                                <span
-                                  className={cn(
-                                    "font-medium",
-                                    isSelected ? option.color : "text-muted-foreground",
-                                  )}
-                                >
-                                  {option.label}
-                                </span>
-                                {isSelected && (
-                                  <CheckCircle2 className={cn("h-5 w-5 ml-auto", option.color)} />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  <div className="border rounded-lg p-4 bg-card">
-                    <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                      <Clock className="h-5 w-5" />
-                      Desired Hours
-                    </h4>
-                    <div className="space-y-3">
-                      <label className="block text-sm font-medium text-muted-foreground">
-                        How many hours would you like to work in a typical week?
-                        {templateHasAnyAvailability() && (
-                          <span className="text-destructive"> *</span>
-                        )}
-                      </label>
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="number"
-                          min="0"
-                          max="60"
-                          value={templateHours || ""}
-                          onChange={(e) => {
-                            const value = Math.max(0, Math.min(60, parseInt(e.target.value) || 0));
-                            setTemplateHours(value);
-                          }}
-                          placeholder="0"
-                          className="w-24 px-3 py-2 border rounded-md text-center font-medium focus:ring-2 focus:ring-primary focus:border-transparent"
-                        />
-                        <span className="text-sm text-muted-foreground">hours</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        {[10, 20, 30, 40].map((hours) => (
-                          <button
-                            key={hours}
-                            type="button"
-                            onClick={() => setTemplateHours(hours)}
-                            className={cn(
-                              // min-h/min-w keep this a reachable touch
-                              // target on phones; it rendered 24px tall,
-                              // under the 44px platform minimum.
-                              "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-4 text-sm font-medium transition-colors sm:min-h-0 sm:min-w-0 sm:px-3 sm:py-1 sm:text-xs",
-                              templateHours === hours
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {hours}h
-                          </button>
-                        ))}
-                      </div>
-                      {templateHasAnyAvailability() && !(templateHours > 0) && (
-                        <p className="text-xs text-destructive">
-                          Required - If you don&apos;t want to work, mark every day as unavailable
-                          instead.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="border rounded-lg p-4 bg-card">
-                    <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                      <MessageSquare className="h-5 w-5" />
-                      Additional Comments
-                    </h4>
-                    <div className="space-y-3">
-                      <label className="block text-sm font-medium text-muted-foreground">
-                        Add any notes or comments about your availability
-                      </label>
-                      <textarea
-                        value={templateComment}
-                        onChange={(e) => setTemplateComment(e.target.value)}
-                        placeholder="e.g., I'm available mornings only, prefer Tuesday..."
-                        className="w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-transparent resize-none"
-                        rows={3}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Button
-                      size="sm"
-                      className="min-h-11 sm:min-h-0"
-                      onClick={async () => {
-                        await handleSaveTemplate(template?.is_enabled ?? false);
-                        setTemplateDialogOpen(false);
-                      }}
-                      disabled={savingTemplate || !canSaveTemplate()}
-                    >
-                      {savingTemplate ? (
-                        "Saving..."
-                      ) : (
-                        <>
-                          <Repeat className="mr-2 h-4 w-4" />
-                          Save Template
-                        </>
-                      )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="min-h-11 sm:min-h-0"
-                      onClick={() => setTemplateDialogOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Quick Stats.
-          Three across on phones rather than stacked full-width: as separate
-          rows these ran ~240px each and pushed "Submit Your Availability" —
-          the reason students open the app — off the first screen. The icon and
-          the longer labels are desktop-only for the same reason. */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4">
-        <Card className="py-3 sm:py-6">
-          <CardContent className="flex flex-col items-center gap-0 px-2 text-center sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:pt-6 sm:text-left">
-            <div className="hidden rounded-lg p-3 text-orange-600 sm:block dark:bg-orange-900/30 dark:text-orange-400">
-              <Clock className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-xl font-bold sm:text-2xl">{pendingWeeks.length}</p>
-              <p className="text-xs text-muted-foreground sm:text-sm">
-                <span className="sm:hidden">Pending</span>
-                <span className="hidden sm:inline">Weeks pending</span>
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="py-3 sm:py-6">
-          <CardContent className="flex flex-col items-center gap-0 px-2 text-center sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:pt-6 sm:text-left">
-            <div className="hidden rounded-lg p-3 text-green-600 sm:block dark:bg-green-900/30 dark:text-green-400">
-              <CheckCircle2 className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-xl font-bold sm:text-2xl">{completedWeeks.length}</p>
-              <p className="text-xs text-muted-foreground sm:text-sm">
-                <span className="sm:hidden">Submitted</span>
-                <span className="hidden sm:inline">Weeks submitted</span>
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="py-3 sm:py-6">
-          <CardContent className="flex flex-col items-center gap-0 px-2 text-center sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:pt-6 sm:text-left">
-            <div className="hidden rounded-lg p-3 text-blue-600 sm:block dark:bg-blue-900/30 dark:text-blue-400">
-              <CalendarDays className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-xl font-bold sm:text-2xl">
-                {activeWeeks.length + completedWeeks.length}
-              </p>
-              <p className="text-xs text-muted-foreground sm:text-sm">
-                <span className="sm:hidden">Total</span>
-                <span className="hidden sm:inline">Total requests</span>
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Availability Cards */}
-
+      {/* Weeks still to fill in: the reason students open the app, so always first */}
       <div>
-        <h2 className="mb-4 text-xl font-semibold">Submit Your Availability</h2>
+        <h2 className="mb-3 text-xl font-semibold">
+          Weeks to fill in{pendingWeeks.length > 0 && ` (${pendingWeeks.length})`}
+        </h2>
         {pendingWeeks.length === 0 ? (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-              <CheckCircle2 className="mb-4 h-12 w-12 text-green-500" />
-              <p className="text-lg font-medium">All caught up!</p>
-              <p className="text-muted-foreground">
-                You have submitted your availability for all requested weeks.
-              </p>
+          <Card className="py-4">
+            <CardContent className="flex items-center gap-3 px-4">
+              <CheckCircle2 className="h-6 w-6 shrink-0 text-green-500" />
+              <p className="text-sm">All caught up! You have sent every open week.</p>
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {pendingWeeks.map((week) => (
-              <Card key={week.id} className="overflow-hidden">
-                <CardHeader className="">
-                  <CardTitle className="flex items-center gap-2">
-                    <Calendar className="h-5 w-5 text-primary" />
-                    Week {week.week_number}
-                  </CardTitle>
-                  <CardDescription>{getWeekDateRange(week.week_number, week.year)}</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <p className="mb-6 text-sm text-muted-foreground">
-                    Select your availability for each day of the week:
-                  </p>
-                  <div className="space-y-4">
-                    {/* Availability Summary */}
-                    <div className="rounded-lg border bg-muted/30 p-4">
-                      {/* Label and hours are grouped so the row can wrap as a
-                          unit on narrow screens; without this the hours text
-                          wraps mid-phrase and collides with the button. */}
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <h4 className="font-medium">Current Availability</h4>
-                          <p className="text-sm text-muted-foreground">
-                            {weekHours[week.id]
-                              ? `${weekHours[week.id]} hours desired`
-                              : "No hours set"}
-                          </p>
-                        </div>
-                        <Dialog
-                          open={editingWeek === week.id}
-                          onOpenChange={(open) => setEditingWeek(open ? week.id : null)}
-                        >
-                          <DialogTrigger asChild>
-                            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-0">
-                              Edit Schedule
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-                            <DialogHeader>
-                              <DialogTitle>Set Availability - Week {week.week_number}</DialogTitle>
-                              <DialogDescription>
-                                Select your availability for each day of the week.
-                              </DialogDescription>
-                            </DialogHeader>
-                            <div className="space-y-4 mt-4">
-                              {DAYS.map((day, index) => {
-                                const currentAvailability =
-                                  availabilities[week.id]?.[day] || "not_available";
-                                return (
-                                  <div key={day} className="border rounded-lg p-4 bg-card">
-                                    <h4 className="font-semibold text-lg mb-3 flex items-center gap-2">
-                                      <span className="text-primary">{DAY_LABELS[index]}</span>
-                                      <span className="text-muted-foreground text-base font-normal">
-                                        ({day.charAt(0).toUpperCase() + day.slice(1)} ·{" "}
-                                        {getDayDate(week.week_number, week.year, index)})
-                                      </span>
-                                    </h4>
-                                    <div className="grid gap-2">
-                                      {AVAILABILITY_OPTIONS.map((option) => {
-                                        const isSelected = currentAvailability === option.value;
-                                        const Icon = option.icon;
-                                        return (
-                                          <button
-                                            key={option.value}
-                                            type="button"
-                                            onClick={() =>
-                                              handleDayToggle(week.id, day, option.value)
-                                            }
-                                            className={cn(
-                                              "flex items-center gap-3 p-3 rounded-md border-2 transition-all duration-200 hover:shadow-md w-full text-left",
-                                              isSelected
-                                                ? `${option.bg} ${option.border} ring-2 ring-offset-2 ring-current ${option.color} shadow-md`
-                                                : "bg-muted/50 border-muted hover:border-muted-foreground/30",
-                                            )}
-                                          >
-                                            <Icon
-                                              className={cn(
-                                                "h-5 w-5 flex-shrink-0",
-                                                isSelected ? option.color : "text-muted-foreground",
-                                              )}
-                                            />
-                                            <span
-                                              className={cn(
-                                                "font-medium",
-                                                isSelected ? option.color : "text-muted-foreground",
-                                              )}
-                                            >
-                                              {option.label}
-                                            </span>
-                                            {isSelected && (
-                                              <CheckCircle2
-                                                className={cn("h-5 w-5 ml-auto", option.color)}
-                                              />
-                                            )}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-
-                              <div className="border rounded-lg p-4 bg-card">
-                                <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                                  <Clock className="h-5 w-5" />
-                                  Desired Hours
-                                </h4>
-                                <div className="space-y-3">
-                                  <label className="block text-sm font-medium text-muted-foreground">
-                                    How many hours would you like to work this week?
-                                    {needsDesiredHours(week.id) && (
-                                      <span className="text-destructive"> *</span>
-                                    )}
-                                  </label>
-                                  <div className="flex items-center gap-3">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="60"
-                                      value={weekHours[week.id] || ""}
-                                      onChange={(e) => {
-                                        const value = Math.max(
-                                          0,
-                                          Math.min(60, parseInt(e.target.value) || 0),
-                                        );
-                                        setWeekHours((prev) => ({ ...prev, [week.id]: value }));
-                                      }}
-                                      placeholder="0"
-                                      className="w-24 px-3 py-2 border rounded-md text-center font-medium focus:ring-2 focus:ring-primary focus:border-transparent"
-                                    />
-                                    <span className="text-sm text-muted-foreground">hours</span>
-                                  </div>
-                                  <div className="flex flex-wrap gap-2 mt-2">
-                                    {[10, 20, 30, 40].map((hours) => (
-                                      <button
-                                        key={hours}
-                                        type="button"
-                                        onClick={() =>
-                                          setWeekHours((prev) => ({ ...prev, [week.id]: hours }))
-                                        }
-                                        className={cn(
-                                          // min-h/min-w keep this a reachable touch
-                                          // target on phones; it rendered 24px tall,
-                                          // under the 44px platform minimum.
-                                          "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-4 text-sm font-medium transition-colors sm:min-h-0 sm:min-w-0 sm:px-3 sm:py-1 sm:text-xs",
-                                          weekHours[week.id] === hours
-                                            ? "bg-primary text-primary-foreground"
-                                            : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground",
-                                        )}
-                                      >
-                                        {hours}h
-                                      </button>
-                                    ))}
-                                  </div>
-                                  {needsDesiredHours(week.id) &&
-                                    !((weekHours[week.id] || 0) > 0) && (
-                                      <p className="text-xs text-destructive">
-                                        Required - If you don&apos;t want to work this week, mark
-                                        every day as unavailable instead.
-                                      </p>
-                                    )}
-                                </div>
-                              </div>
-                              <div className="border rounded-lg p-4 bg-card">
-                                <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                                  <MessageSquare className="h-5 w-5" />
-                                  Additional Comments
-                                </h4>
-                                <div className="space-y-3">
-                                  <label className="block text-sm font-medium text-muted-foreground">
-                                    Add any notes or comments about your availability
-                                  </label>
-                                  <textarea
-                                    value={weekComments[week.id] || ""}
-                                    onChange={(e) =>
-                                      setWeekComments((prev) => ({
-                                        ...prev,
-                                        [week.id]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="e.g., I'm available mornings only, prefer Tuesday..."
-                                    className="w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-transparent resize-none"
-                                    rows={3}
-                                  />
-                                </div>
-                              </div>
-                              <div className="grid gap-1.5">
-                                <Button
-                                  size="sm"
-                                  className="min-h-11 sm:min-h-0"
-                                  onClick={() => handleSubmitAvailability(week.id)}
-                                  disabled={submitting === week.id || !canSubmitWeek(week.id)}
-                                >
-                                  {submitting === week.id ? (
-                                    "Submitting..."
-                                  ) : (
-                                    <>
-                                      <Send className="mr-2 h-4 w-4" />
-                                      Submit
-                                    </>
-                                  )}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="min-h-11 sm:min-h-0"
-                                  onClick={() => setEditingWeek(null)}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                            </div>
-                          </DialogContent>
-                        </Dialog>
-                      </div>
-                      {(() => {
-                        const summary = getAvailabilitySummary(week.id);
-                        return (
-                          <div className="grid grid-cols-1 gap-2 text-sm">
-                            {summary.morning > 0 && (
-                              <div className="flex items-center gap-2">
-                                <Sun className="h-4 w-4 text-amber-600" />
-                                <span>
-                                  {summary.morning} morning{summary.morning > 1 ? "s" : ""}
-                                </span>
-                              </div>
-                            )}
-                            {summary.afternoon > 0 && (
-                              <div className="flex items-center gap-2">
-                                <Sunset className="h-4 w-4 text-orange-600" />
-                                <span>
-                                  {summary.afternoon} afternoon{summary.afternoon > 1 ? "s" : ""}
-                                </span>
-                              </div>
-                            )}
-                            {summary.whole_day > 0 && (
-                              <div className="flex items-center gap-2">
-                                <CalendarIcon className="h-4 w-4 text-green-600" />
-                                <span>
-                                  {summary.whole_day} full day{summary.whole_day > 1 ? "s" : ""}
-                                </span>
-                              </div>
-                            )}
-                            {getSelectedDaysCount(week.id) === 0 && (
-                              <div className="flex items-center gap-2 col-span-3">
-                                <X className="h-4 w-4 text-muted-foreground" />
-                                <span className="text-muted-foreground">No availability set</span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                  <div className="mt-4 flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">
-                      {getSelectedDaysCount(week.id)} days with availability
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          <Card className="gap-0 divide-y overflow-hidden py-0">
+            {pendingWeeks.map((week) => {
+              const hasDraft =
+                getSelectedDaysCount(week.id) > 0 || (weekHours[week.id] || 0) > 0;
+              return (
+                <Dialog
+                  key={week.id}
+                  open={editingWeek === week.id}
+                  onOpenChange={(open) => setEditingWeek(open ? week.id : null)}
+                >
+                  {/* The whole row opens the week, so there is no small button to aim for. */}
+                  <DialogTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-muted"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">Week {week.week_number}</span>
+                        <span className="block text-sm text-muted-foreground">
+                          {getWeekDateRange(week.week_number, week.year)}
+                        </span>
+                      </span>
+                      {hasDraft && (
+                        <span className="shrink-0 text-sm font-medium text-amber-700 dark:text-amber-400">
+                          Not sent yet
+                        </span>
+                      )}
+                      <ChevronRight
+                        className="h-5 w-5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                    </button>
+                  </DialogTrigger>
+                  <DialogContent className="max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
+                    <DialogHeader>
+                      <DialogTitle>Week {week.week_number}</DialogTitle>
+                      <DialogDescription>
+                        {getWeekDateRangeWithYear(week.week_number, week.year)}
+                      </DialogDescription>
+                    </DialogHeader>
+                    {renderWeekForm(week)}
+                    <Button
+                      className="min-h-11"
+                      onClick={() => handleSubmitAvailability(week.id)}
+                      disabled={submitting === week.id || !canSubmitWeek(week.id)}
+                    >
+                      <Send className="h-4 w-4" />
+                      {submitting === week.id ? "Sending..." : "Send"}
+                    </Button>
+                  </DialogContent>
+                </Dialog>
+              );
+            })}
+          </Card>
         )}
       </div>
+
+      {/* Weekly Template */}
+      <Card className="py-4">
+        <CardContent className="space-y-3 px-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 font-semibold">
+                <Repeat className="h-4 w-4 shrink-0 text-primary" />
+                Weekly template
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {!template
+                  ? "Same days every week? Set them once and new weeks are filled in for you."
+                  : template.is_enabled
+                    ? "New weeks are filled in for you."
+                    : "Auto-fill is off."}
+              </p>
+            </div>
+            {/* Only once there is a template: switching on an empty one would send
+                "not available" for every open week. */}
+            {template && (
+              <Switch
+                checked={template.is_enabled}
+                disabled={savingTemplate}
+                onCheckedChange={(checked) => handleSaveTemplate(checked)}
+                aria-label="Fill in new weeks automatically"
+              />
+            )}
+          </div>
+          {template && <TemplateSummary template={template} />}
+          <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm" className="min-h-11 sm:min-h-0">
+                {template ? "Edit template" : "Set up template"}
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
+              <DialogHeader>
+                <DialogTitle>Weekly template</DialogTitle>
+                <DialogDescription>
+                  Used for new weeks while auto-fill is on. You can still change each week.
+                </DialogDescription>
+              </DialogHeader>
+              <AvailabilityForm
+                days={templateDays}
+                hours={templateHours}
+                comment={templateComment}
+                hoursLabel="Hours you'd like in a normal week"
+                onDayChange={handleTemplateDayToggle}
+                onHoursChange={setTemplateHours}
+                onCommentChange={setTemplateComment}
+              />
+              <Button
+                className="min-h-11"
+                onClick={async () => {
+                  await handleSaveTemplate(template?.is_enabled ?? false);
+                  setTemplateDialogOpen(false);
+                }}
+                disabled={savingTemplate || !canSaveTemplate()}
+              >
+                {savingTemplate ? "Saving..." : "Save template"}
+              </Button>
+            </DialogContent>
+          </Dialog>
+        </CardContent>
+      </Card>
 
       {/* Submitted Weeks */}
       {completedWeeks.length > 0 && (
@@ -1215,190 +803,41 @@ export default function Dashboard() {
           }
         }}
       >
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Edit Availability - Week {editingSubmittedWeek?.week_number}</DialogTitle>
+            <DialogTitle>Week {editingSubmittedWeek?.week_number}</DialogTitle>
             <DialogDescription>
-              Update your availability for each day of the week.
+              {editingSubmittedWeek &&
+                getWeekDateRangeWithYear(
+                  editingSubmittedWeek.week_number,
+                  editingSubmittedWeek.year,
+                )}
             </DialogDescription>
           </DialogHeader>
           {editingSubmittedWeek && (
-            <div className="space-y-4 mt-4">
-              {DAYS.map((day, index) => {
-                const currentAvailability =
-                  availabilities[editingSubmittedWeek.week_id]?.[day] || "not_available";
-                return (
-                  <div key={day} className="border rounded-lg p-4 bg-card">
-                    <h4 className="font-semibold text-lg mb-3 flex items-center gap-2">
-                      <span className="text-primary">{DAY_LABELS[index]}</span>
-                      <span className="text-muted-foreground text-base font-normal">
-                        ({day.charAt(0).toUpperCase() + day.slice(1)} ·{" "}
-                        {getDayDate(
-                          editingSubmittedWeek.week_number,
-                          editingSubmittedWeek.year,
-                          index,
-                        )}
-                        )
-                      </span>
-                    </h4>
-                    <div className="grid gap-2">
-                      {AVAILABILITY_OPTIONS.map((option) => {
-                        const isSelected = currentAvailability === option.value;
-                        const Icon = option.icon;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            onClick={() =>
-                              handleDayToggle(editingSubmittedWeek.week_id, day, option.value)
-                            }
-                            className={cn(
-                              "flex items-center gap-3 p-3 rounded-md border-2 transition-all duration-200 hover:shadow-md w-full text-left",
-                              isSelected
-                                ? `${option.bg} ${option.border} ring-2 ring-offset-2 ring-current ${option.color} shadow-md`
-                                : "bg-muted/50 border-muted hover:border-muted-foreground/30",
-                            )}
-                          >
-                            <Icon
-                              className={cn(
-                                "h-5 w-5 flex-shrink-0",
-                                isSelected ? option.color : "text-muted-foreground",
-                              )}
-                            />
-                            <span
-                              className={cn(
-                                "font-medium",
-                                isSelected ? option.color : "text-muted-foreground",
-                              )}
-                            >
-                              {option.label}
-                            </span>
-                            {isSelected && (
-                              <CheckCircle2 className={cn("h-5 w-5 ml-auto", option.color)} />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
+            <>
+              {renderWeekForm({
+                id: editingSubmittedWeek.week_id,
+                week_number: editingSubmittedWeek.week_number,
+                year: editingSubmittedWeek.year,
               })}
-
-              <div className="border rounded-lg p-4 bg-card">
-                <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                  <Clock className="h-5 w-5" />
-                  Desired Hours
-                </h4>
-                <div className="space-y-3">
-                  <label className="block text-sm font-medium text-muted-foreground">
-                    How many hours would you like to work this week?
-                    {needsDesiredHours(editingSubmittedWeek.week_id) && (
-                      <span className="text-destructive"> *</span>
-                    )}
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="number"
-                      min="0"
-                      max="60"
-                      value={weekHours[editingSubmittedWeek.week_id] || ""}
-                      onChange={(e) => {
-                        const value = Math.max(0, Math.min(60, parseInt(e.target.value) || 0));
-                        setWeekHours((prev) => ({
-                          ...prev,
-                          [editingSubmittedWeek.week_id]: value,
-                        }));
-                      }}
-                      placeholder="0"
-                      className="w-24 px-3 py-2 border rounded-md text-center font-medium focus:ring-2 focus:ring-primary focus:border-transparent"
-                    />
-                    <span className="text-sm text-muted-foreground">hours</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {[10, 20, 30, 40].map((hours) => (
-                      <button
-                        key={hours}
-                        type="button"
-                        onClick={() =>
-                          setWeekHours((prev) => ({
-                            ...prev,
-                            [editingSubmittedWeek.week_id]: hours,
-                          }))
-                        }
-                        className={cn(
-                          // min-h/min-w keep this a reachable touch target on
-                          // phones; it rendered 24px tall, well under the 44px
-                          // platform minimum.
-                          "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-4 text-sm font-medium transition-colors sm:min-h-0 sm:min-w-0 sm:px-3 sm:py-1 sm:text-xs",
-                          weekHours[editingSubmittedWeek.week_id] === hours
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {hours}h
-                      </button>
-                    ))}
-                  </div>
-                  {needsDesiredHours(editingSubmittedWeek.week_id) &&
-                    !((weekHours[editingSubmittedWeek.week_id] || 0) > 0) && (
-                      <p className="text-xs text-destructive">
-                        Required — enter at least 1 hour. If you don&apos;t want to work this week,
-                        mark every day as unavailable instead.
-                      </p>
-                    )}
-                </div>
-              </div>
-              <div className="border rounded-lg p-4 bg-card">
-                <h4 className="font-semibold text-lg mb-3 flex items-center gap-2 text-primary">
-                  <MessageSquare className="h-5 w-5" />
-                  Additional Comments
-                </h4>
-                <div className="space-y-3">
-                  <label className="block text-sm font-medium text-muted-foreground">
-                    Add any notes or comments about your availability
-                  </label>
-                  <textarea
-                    value={weekComments[editingSubmittedWeek.week_id] || ""}
-                    onChange={(e) =>
-                      setWeekComments((prev) => ({
-                        ...prev,
-                        [editingSubmittedWeek.week_id]: e.target.value,
-                      }))
-                    }
-                    placeholder="e.g., I'm available mornings only, prefer Tuesday..."
-                    className="w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-transparent resize-none"
-                    rows={3}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-1.5">
-                <Button
-                  size="sm"
-                  onClick={() => handleUpdateAvailability()}
-                  disabled={
-                    submitting === editingSubmittedWeek.week_id ||
-                    !canSubmitWeek(editingSubmittedWeek.week_id)
-                  }
-                >
-                  {submitting === editingSubmittedWeek.week_id ? (
-                    "Updating..."
-                  ) : (
-                    <>
-                      <Send className="mr-2 h-4 w-4" />
-                      Update
-                    </>
-                  )}
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setEditingSubmittedWeek(null)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
+              <Button
+                className="min-h-11"
+                onClick={() => handleUpdateAvailability()}
+                disabled={
+                  submitting === editingSubmittedWeek.week_id ||
+                  !canSubmitWeek(editingSubmittedWeek.week_id)
+                }
+              >
+                <Send className="h-4 w-4" />
+                {submitting === editingSubmittedWeek.week_id ? "Saving..." : "Save changes"}
+              </Button>
+            </>
           )}
         </DialogContent>
       </Dialog>
 
-      {/* Hours without any available day: ask before sending */}
+      {/* No available day: ask before sending */}
       <Dialog
         open={!!confirmNoDaysWeek}
         onOpenChange={(open) => !open && !submitting && setConfirmNoDaysWeek(null)}
@@ -1407,10 +846,15 @@ export default function Dashboard() {
           {confirmNoDaysWeek && (
             <>
               <DialogHeader>
-                <DialogTitle>Send without any available days?</DialogTitle>
+                <DialogTitle>
+                  {weekHours[confirmNoDaysWeek]
+                    ? "Send without any available days?"
+                    : "Not available all week?"}
+                </DialogTitle>
                 <DialogDescription>
-                  You asked for {weekHours[confirmNoDaysWeek]} hours, but every day is marked as not
-                  available. Explain in the comment if this is what you meant.
+                  {weekHours[confirmNoDaysWeek]
+                    ? `You asked for ${weekHours[confirmNoDaysWeek]} hours, but every day is set to Off. Explain in the comment if this is what you meant.`
+                    : `Every day of week ${confirmNoDaysWeek.split("-")[1]} is set to Off.`}
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-2">
@@ -1445,7 +889,11 @@ export default function Dashboard() {
                     setConfirmNoDaysWeek(null);
                   }}
                 >
-                  {submitting ? "Sending..." : "Send anyway"}
+                  {submitting
+                    ? "Sending..."
+                    : weekHours[confirmNoDaysWeek]
+                      ? "Send anyway"
+                      : "Yes, send"}
                 </Button>
               </DialogFooter>
             </>
