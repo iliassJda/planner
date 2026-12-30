@@ -15,6 +15,12 @@ import {
 import { supabaseAdmin } from "@/utils/supabase/admin";
 import { getCurrentUser, requireUser, requireAdmin } from "@/lib/auth-guards";
 import { startOfQuotaDay, nextQuotaReset } from "@/help_functions";
+import {
+  groupNotifications,
+  isCurrent,
+  type NotificationGroup,
+  type NotificationRow,
+} from "@/lib/notification-groups";
 import { notifyTemplateApplied, notifyWeekOpened } from "@/lib/notify";
 import {
   DEFAULT_SHIFT_SLOTS,
@@ -604,8 +610,8 @@ async function updateAvailability(availability: Availability) {
  * `updateAvailability` (which binds the row to the caller), this addresses
  * another user's row by email — so it is admin-only. Only the one day column is
  * touched; `day` is validated against the known columns so an arbitrary field
- * can never be written. The student is notified of the change, same as a
- * self-edit.
+ * can never be written. No notification is made: those only reach managers, and
+ * would read as if the student had changed it.
  */
 async function adminOverwriteDayAvailability(
   email: string,
@@ -646,16 +652,6 @@ async function adminOverwriteDayAvailability(
   if (error) {
     console.error("Error overwriting day availability:", error);
     return null;
-  }
-
-  const old = oldRow as Availability;
-  if (old[day] !== value) {
-    await supabaseAdmin.from("notifications").insert({
-      email,
-      week_id: weekId,
-      week_number: old.week_number,
-      changes: [{ field: day, from: String(old[day]), to: value }],
-    });
   }
 
   return data as Availability;
@@ -997,31 +993,62 @@ async function changeNickname(email: string, newNickname: string) {
   return data as User[];
 }
 
-export type Notification = {
-  id: number;
-  email: string;
-  week_id: string;
-  week_number: number;
-  changes: { field: string; from: string; to: string }[];
-  is_read: boolean;
-  created_at: string;
-};
-
-async function getNotifications() {
+/**
+ * What students changed after sending their availability, for this week and
+ * later, grouped per student and week. Throws when it can't be loaded, so that
+ * never looks like "nothing changed".
+ */
+async function getNotifications(): Promise<NotificationGroup[]> {
   await requireAdmin();
 
   const { data, error } = await supabaseAdmin
     .from("notifications")
     .select("*")
     .order("created_at", { ascending: false })
-    .limit(50);
+    .limit(200);
 
-  if (error) {
-    console.error("Error fetching notifications:", error);
-    return [];
-  }
+  if (error) throw new Error(error.message);
 
-  return data as Notification[];
+  const rows = (data as NotificationRow[]).filter((row) => isCurrent(row));
+  if (rows.length === 0) return [];
+
+  const emails = [...new Set(rows.map((row) => row.email))];
+  const weekIds = [...new Set(rows.map((row) => row.week_id))];
+  // Dates are stored as "yyyy-MM-dd". A day of slack covers the time difference
+  // with the server; past days are left out when grouping.
+  const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const [users, availability, shifts, slots] = await Promise.all([
+    supabaseAdmin.from("User").select("email, first_name, nickname").in("email", emails),
+    fetchAllRows<Availability>((start, end) =>
+      supabaseAdmin
+        .from("Availability")
+        .select("*")
+        .in("week_id", weekIds)
+        .in("email", emails)
+        .order("week_id")
+        .order("email")
+        .range(start, end),
+    ),
+    fetchAllRows<Shift>((start, end) =>
+      supabaseAdmin
+        .from("shifts")
+        .select("*")
+        .in("email", emails)
+        .gte("shift_date", from)
+        .order("id")
+        .range(start, end),
+    ),
+    getShiftSlots(),
+  ]);
+  if (users.error) throw new Error(users.error.message);
+
+  return groupNotifications(rows, {
+    names: new Map(users.data.map((u) => [u.email, u.nickname || u.first_name])),
+    availability,
+    shifts,
+    slots,
+  });
 }
 
 async function markNotificationsRead(ids: number[]) {
@@ -1032,9 +1059,7 @@ async function markNotificationsRead(ids: number[]) {
     .update({ is_read: true })
     .in("id", ids);
 
-  if (error) {
-    console.error("Error marking notifications read:", error);
-  }
+  if (error) throw new Error(error.message);
 }
 
 async function getTimetable(email: string) {

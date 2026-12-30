@@ -259,7 +259,7 @@ export default function WeeklyAvailabilityCard({
 															</DropdownMenuTrigger>
 															<DropdownMenuContent align="center">
 																<DropdownMenuLabel className="max-w-56 text-xs font-normal text-muted-foreground">
-																	Changing this sends {name} a notification
+																	{name} isn&apos;t told about changes you make here
 																</DropdownMenuLabel>
 																{AVAILABILITY_OPTIONS.map((option) => {
 																	const { icon: Icon, color, label } = AVAILABILITY_STYLES[option];
