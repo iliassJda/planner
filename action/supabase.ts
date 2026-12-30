@@ -16,6 +16,13 @@ import { supabaseAdmin } from "@/utils/supabase/admin";
 import { getCurrentUser, requireUser, requireAdmin } from "@/lib/auth-guards";
 import { startOfQuotaDay, nextQuotaReset } from "@/help_functions";
 import { notifyTemplateApplied, notifyWeekOpened } from "@/lib/notify";
+import {
+  DEFAULT_SHIFT_SLOTS,
+  SHIFT_SLOTS,
+  shiftSlotsProblem,
+  type ShiftSlot,
+  type ShiftSlots,
+} from "@/lib/shift-slots";
 
 // Role validation moved to lib/auth-guards.ts alongside session resolution.
 
@@ -1259,6 +1266,51 @@ function dailyGenerationLimit(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
 }
 
+/** The hours behind each time slot; slots nobody has changed keep their default. */
+async function getShiftSlots(): Promise<ShiftSlots> {
+  await requireAdmin();
+
+  const slots: ShiftSlots = { ...DEFAULT_SHIFT_SLOTS };
+  const { data, error } = await supabaseAdmin
+    .from("shift_slot")
+    .select("slot, start_time, end_time");
+
+  if (error) {
+    console.error("Error fetching shift slots:", error.message);
+    return slots;
+  }
+
+  for (const row of data) {
+    // Postgres `time` columns come back as "09:30:00"; the planner uses "09:30".
+    slots[row.slot as ShiftSlot] = {
+      start: row.start_time.slice(0, 5),
+      end: row.end_time.slice(0, 5),
+    };
+  }
+  return slots;
+}
+
+async function saveShiftSlots(slots: ShiftSlots): Promise<boolean> {
+  await requireAdmin();
+  if (shiftSlotsProblem(slots)) return false;
+
+  const updatedAt = new Date().toISOString();
+  const { error } = await supabaseAdmin.from("shift_slot").upsert(
+    SHIFT_SLOTS.map((slot) => ({
+      slot,
+      start_time: slots[slot].start,
+      end_time: slots[slot].end,
+      updated_at: updatedAt,
+    })),
+  );
+
+  if (error) {
+    console.error("Error saving shift slots:", error.message);
+    return false;
+  }
+  return true;
+}
+
 /**
  * Record one generation attempt that reached the provider.
  *
@@ -1365,6 +1417,8 @@ export {
   saveTimetable,
   getTimetablesForUsers,
   getIcalToken,
+  getShiftSlots,
+  saveShiftSlots,
   logAiGeneration,
   getAiUsageToday,
   getMyAvailabilityTemplate,

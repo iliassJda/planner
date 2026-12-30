@@ -13,6 +13,7 @@ import {
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -40,6 +41,7 @@ import {
 	clearShifts,
 	getTimetablesForUsers,
 	getAiUsageToday,
+	getShiftSlots,
 } from "@/action/supabase";
 import { addDays, format } from "date-fns";
 import {
@@ -54,6 +56,7 @@ import {
 	Check,
 	Share2,
 	Sparkles,
+	Clock,
 	CopyPlus,
 	Users,
 	Wand2,
@@ -91,6 +94,8 @@ import {
 	mergeAfterSave,
 	suggestedWindow,
 } from "@/lib/planner-fill";
+import { DEFAULT_SHIFT_SLOTS } from "@/lib/shift-slots";
+import ShiftSlotsDialog from "@/components/shift-slots-dialog";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 
 const QUICK_FILL_TOAST = "quick-fill";
@@ -179,6 +184,9 @@ export default function WeeklyPlanner() {
 	const [unsavedWeekIds, setUnsavedWeekIds] = useState<string[]>([]);
 	useUnsavedChanges(unsavedWeekIds.length > 0);
 	const [isFilling, setIsFilling] = useState(false);
+	// Hours behind morning / afternoon / whole day / regular staff, set by the manager.
+	const [shiftSlots, setShiftSlots] = useState(DEFAULT_SHIFT_SLOTS);
+	const [slotsDialogOpen, setSlotsDialogOpen] = useState(false);
 	const [linkCopied, setLinkCopied] = useState(false);
 
 	const handleCopyLink = () => {
@@ -260,12 +268,13 @@ export default function WeeklyPlanner() {
 			}
 			setIsLoading(true);
 			try {
-				const [weekData, avails, storeData, userData, shifts] = await Promise.all([
+				const [weekData, avails, storeData, userData, shifts, slots] = await Promise.all([
 					getAllWeeks(),
 					getAllAvailability(),
 					getAllStoresFromRegion(user.region.name),
 					getAllUsers(),
 					getAllShifts(),
+					getShiftSlots(),
 				]);
 				const sortedWeeks = weekData.sort((a, b) =>
 					a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
@@ -279,6 +288,7 @@ export default function WeeklyPlanner() {
 				setUsers(userData);
 				setAssignedShifts(shifts);
 				setDbShifts(shifts);
+				setShiftSlots(slots);
 			} finally {
 				setIsLoading(false);
 			}
@@ -487,7 +497,7 @@ export default function WeeklyPlanner() {
 		const existing = assignedShifts.find(
 			(s) => s.email === row.user.email && s.shift_date === dayKey,
 		);
-		const suggested = suggestedWindow(row.days[dayKey]?.availability);
+		const suggested = suggestedWindow(row.days[dayKey]?.availability, shiftSlots);
 		// An absence-only day stores empty times, so fall back on those too.
 		const start = existing?.start_time || suggested.start;
 		const end = existing?.end_time || suggested.end;
@@ -691,6 +701,7 @@ export default function WeeklyPlanner() {
 			shifts: assignedShifts,
 			weekDayKeys,
 			previousDayKeys: weekDays.map((d) => format(addDays(d, -7), "yyyy-MM-dd")),
+			slots: shiftSlots,
 		});
 		const notes: string[] = [];
 		if (unavailable > 0) {
@@ -882,6 +893,19 @@ export default function WeeklyPlanner() {
 									<p className="font-medium">Copy last week</p>
 									<p className="text-xs text-muted-foreground">
 										Students only where they&apos;re available
+									</p>
+								</div>
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								onSelect={() => setSlotsDialogOpen(true)}
+								className="items-start gap-3"
+							>
+								<Clock className="mt-0.5 h-4 w-4" />
+								<div>
+									<p className="font-medium">Shift times…</p>
+									<p className="text-xs text-muted-foreground">
+										Choose the hours for morning, afternoon and whole day
 									</p>
 								</div>
 							</DropdownMenuItem>
@@ -1823,6 +1847,16 @@ export default function WeeklyPlanner() {
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+
+			{/* ── Shift times dialog ─────────────────────────────────────────── */}
+			{slotsDialogOpen && (
+				<ShiftSlotsDialog
+					slots={shiftSlots}
+					timeOptions={SHIFT_TIME_OPTIONS}
+					onSaved={setShiftSlots}
+					onClose={() => setSlotsDialogOpen(false)}
+				/>
+			)}
 
 			{/* ── Clear confirmation dialog ─────────────────────────────────── */}
 			<Dialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
