@@ -61,7 +61,7 @@ import {
 import { TimetableEntry } from "@/types";
 import UserSkeleton from "@/components/user-skeleton";
 
-import { getInitials } from "@/help_functions";
+import { displayEmail, getInitials } from "@/help_functions";
 
 type MenuAction = "admin" | "fix" | "student";
 
@@ -187,7 +187,7 @@ function makeUser(
 						</p>
 						<Pencil className="h-3 w-3 opacity-0 transition-all duration-150 group-hover:opacity-100" />
 					</button>
-					<p className="text-xs sm:text-sm text-muted-foreground truncate">{user.email}</p>
+					<p className="text-xs sm:text-sm text-muted-foreground truncate">{displayEmail(user.email)}</p>
 					{assignedStore && (
 						<span className="inline-flex items-center gap-1 mt-0.5 text-xs font-medium text-green-700 dark:text-green-400">
 							<Store className="h-3 w-3" />
@@ -561,7 +561,7 @@ export default function AllUsersPage() {
 									<div className="min-w-0 flex-1">
 										<p className="font-medium text-sm sm:text-base truncate">{user.first_name}</p>
 										<p className="text-xs sm:text-sm text-muted-foreground truncate">
-											{user.email}
+											{displayEmail(user.email)}
 										</p>
 									</div>
 								</div>

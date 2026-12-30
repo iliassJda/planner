@@ -15,7 +15,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Week, User } from "@/types";
-import { getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
+import { displayEmail, getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
 import { getISOWeek, getISOWeekYear, addWeeks } from "date-fns";
 
 import {
@@ -375,7 +375,7 @@ export default function AdminPage() {
 									<p className="truncate text-sm font-medium">
 										{student.nickname || student.first_name}
 									</p>
-									<p className="truncate text-xs text-muted-foreground">{student.email}</p>
+									<p className="truncate text-xs text-muted-foreground">{displayEmail(student.email)}</p>
 								</div>
 							</li>
 						))}
@@ -514,7 +514,7 @@ export default function AdminPage() {
 										</Avatar>
 										<div className="min-w-0 flex-1">
 											<p className="truncate text-sm font-medium">{student.first_name}</p>
-											<p className="truncate text-xs text-muted-foreground">{student.email}</p>
+											<p className="truncate text-xs text-muted-foreground">{displayEmail(student.email)}</p>
 										</div>
 									</label>
 								);

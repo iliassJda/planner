@@ -24,6 +24,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -115,6 +116,8 @@ export default function Dashboard() {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [editingWeek, setEditingWeek] = useState<string | null>(null);
   const [editingSubmittedWeek, setEditingSubmittedWeek] = useState<Availability | null>(null);
+  // Week waiting for the student to confirm hours without any available day.
+  const [confirmNoDaysWeek, setConfirmNoDaysWeek] = useState<string | null>(null);
   const [expandedWeeks, setExpandedWeeks] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
@@ -248,9 +251,18 @@ export default function Dashboard() {
   const canSubmitWeek = (weekId: string) =>
     !needsDesiredHours(weekId) || (weekHours[weekId] || 0) > 0;
 
-  const handleSubmitAvailability = async (weekId: string) => {
+  // Asking for hours with every day unavailable is usually a forgotten day, so
+  // ask first. Sending stays possible: some students explain it in a comment.
+  const hasHoursWithoutDays = (weekId: string) =>
+    (weekHours[weekId] || 0) > 0 && !hasAnyAvailability(availabilities[weekId]);
+
+  const handleSubmitAvailability = async (weekId: string, confirmed = false) => {
     if (!canSubmitWeek(weekId)) {
       toast.error("Please enter how many hours you'd like to work this week.");
+      return;
+    }
+    if (!confirmed && hasHoursWithoutDays(weekId)) {
+      setConfirmNoDaysWeek(weekId);
       return;
     }
     setSubmitting(weekId);
@@ -316,7 +328,7 @@ export default function Dashboard() {
     setEditingSubmittedWeek(week);
   };
 
-  const handleUpdateAvailability = async () => {
+  const handleUpdateAvailability = async (confirmed = false) => {
     if (!editingSubmittedWeek) return;
 
     if (!isWeekActive(editingSubmittedWeek.week_id)) {
@@ -327,6 +339,11 @@ export default function Dashboard() {
 
     if (!canSubmitWeek(editingSubmittedWeek.week_id)) {
       toast.error("Please enter how many hours you'd like to work this week.");
+      return;
+    }
+
+    if (!confirmed && hasHoursWithoutDays(editingSubmittedWeek.week_id)) {
+      setConfirmNoDaysWeek(editingSubmittedWeek.week_id);
       return;
     }
 
@@ -1348,7 +1365,7 @@ export default function Dashboard() {
               <div className="grid gap-1.5">
                 <Button
                   size="sm"
-                  onClick={handleUpdateAvailability}
+                  onClick={() => handleUpdateAvailability()}
                   disabled={
                     submitting === editingSubmittedWeek.week_id ||
                     !canSubmitWeek(editingSubmittedWeek.week_id)
@@ -1368,6 +1385,61 @@ export default function Dashboard() {
                 </Button>
               </div>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Hours without any available day: ask before sending */}
+      <Dialog
+        open={!!confirmNoDaysWeek}
+        onOpenChange={(open) => !open && !submitting && setConfirmNoDaysWeek(null)}
+      >
+        <DialogContent>
+          {confirmNoDaysWeek && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Send without any available days?</DialogTitle>
+                <DialogDescription>
+                  You asked for {weekHours[confirmNoDaysWeek]} hours, but every day is marked as not
+                  available. Explain in the comment if this is what you meant.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <label htmlFor="no-days-comment" className="block text-sm font-medium">
+                  Comment
+                </label>
+                <textarea
+                  id="no-days-comment"
+                  value={weekComments[confirmNoDaysWeek] || ""}
+                  onChange={(e) =>
+                    setWeekComments((prev) => ({ ...prev, [confirmNoDaysWeek]: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-primary focus:border-transparent resize-none"
+                  rows={3}
+                />
+              </div>
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button
+                  variant="outline"
+                  className="min-h-11 sm:min-h-0"
+                  disabled={!!submitting}
+                  onClick={() => setConfirmNoDaysWeek(null)}
+                >
+                  Go back
+                </Button>
+                <Button
+                  className="min-h-11 sm:min-h-0"
+                  disabled={!!submitting}
+                  onClick={async () => {
+                    if (editingSubmittedWeek) await handleUpdateAvailability(true);
+                    else await handleSubmitAvailability(confirmNoDaysWeek, true);
+                    setConfirmNoDaysWeek(null);
+                  }}
+                >
+                  {submitting ? "Sending..." : "Send anyway"}
+                </Button>
+              </DialogFooter>
+            </>
           )}
         </DialogContent>
       </Dialog>
