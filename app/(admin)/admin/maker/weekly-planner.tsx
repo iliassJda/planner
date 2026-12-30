@@ -9,6 +9,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuGroup,
+	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
@@ -53,6 +54,9 @@ import {
 	Check,
 	Share2,
 	Sparkles,
+	CopyPlus,
+	Users,
+	Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -81,6 +85,15 @@ import {
 } from "@/help_functions";
 import { exportWeekToExcel } from "@/lib/export-excel";
 import { generatePlanning } from "@/action/generate-planning";
+import {
+	copyPreviousWeek,
+	fillFromTimetables,
+	mergeAfterSave,
+	suggestedWindow,
+} from "@/lib/planner-fill";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+
+const QUICK_FILL_TOAST = "quick-fill";
 
 // 9:00 → 22:00 in 15-min steps
 const SHIFT_TIME_OPTIONS = Array.from({ length: 53 }, (_, i) => {
@@ -161,7 +174,11 @@ export default function WeeklyPlanner() {
 	const [absenceHours, setAbsenceHours] = useState(0);
 
 	const [otherStoreName, setOtherStoreName] = useState("");
-	const [isDirty, setIsDirty] = useState(false);
+	// Ids of the weeks holding edits that aren't saved yet. Tracked per week because
+	// saving only writes the week on screen; the others must keep their edits.
+	const [unsavedWeekIds, setUnsavedWeekIds] = useState<string[]>([]);
+	useUnsavedChanges(unsavedWeekIds.length > 0);
+	const [isFilling, setIsFilling] = useState(false);
 	const [linkCopied, setLinkCopied] = useState(false);
 
 	const handleCopyLink = () => {
@@ -280,6 +297,33 @@ export default function WeeklyPlanner() {
 			)
 		: [];
 	const weekDayKeys = weekDays.map((d) => format(d, "yyyy-MM-dd"));
+
+	const isDirty = unsavedWeekIds.includes(currentWeekId);
+	const otherUnsavedWeeks = weeks.filter(
+		(w) => w.id !== currentWeekId && unsavedWeekIds.includes(w.id),
+	);
+	const markUnsaved = (weekId: string) =>
+		setUnsavedWeekIds((prev) => (prev.includes(weekId) ? prev : [...prev, weekId]));
+
+	/** Take in what the database now holds for this week, keeping other weeks' unsaved edits. */
+	const applySavedWeek = (weekId: string, fromDb: Shift[]) => {
+		const unsavedDayKeys = new Set(
+			weeks
+				.filter((w) => w.id !== weekId && unsavedWeekIds.includes(w.id))
+				.flatMap((w) => {
+					const monday = getWeekStartDate(w.week_number, w.year);
+					return [0, 1, 2, 3, 4, 5, 6].map((i) => format(addDays(monday, i), "yyyy-MM-dd"));
+				}),
+		);
+		setAssignedShifts((prev) => mergeAfterSave(prev, fromDb, unsavedDayKeys));
+		setDbShifts(fromDb);
+		setUnsavedWeekIds((prev) => prev.filter((id) => id !== weekId));
+		// Its "Undo" only makes sense while the filled shifts are unsaved.
+		toast.dismiss(QUICK_FILL_TOAST);
+	};
+
+	// Edits made while one of these runs would be overwritten by its result.
+	const isBusy = isSaving || isClearing || isGenerating || isFilling;
 
 	const DAY_KEYS = [
 		"monday",
@@ -438,12 +482,15 @@ export default function WeeklyPlanner() {
 	const isInvalid = shiftEnd <= shiftStart;
 
 	const openDialog = (row: EmployeeRow, day: Date) => {
+		if (isBusy) return;
 		const dayKey = format(day, "yyyy-MM-dd");
 		const existing = assignedShifts.find(
 			(s) => s.email === row.user.email && s.shift_date === dayKey,
 		);
-		const start = existing?.start_time ?? "09:00";
-		const end = existing?.end_time ?? "17:00";
+		const suggested = suggestedWindow(row.days[dayKey]?.availability);
+		// An absence-only day stores empty times, so fall back on those too.
+		const start = existing?.start_time || suggested.start;
+		const end = existing?.end_time || suggested.end;
 		setHasWorkShift(existing ? existing.store_id != null : true);
 		setAbsenceType(existing?.absence_type ?? null);
 		setAbsenceHours(existing ? getShiftAbsenceHours(existing) : 0);
@@ -506,7 +553,7 @@ export default function WeeklyPlanner() {
 				{ id: tempId, email, shift_date: dayKey, ...newShiftData, source: "manual" as const },
 			];
 		});
-		setIsDirty(true);
+		markUnsaved(currentWeekId);
 		setDialogOpen(false);
 	};
 
@@ -515,7 +562,7 @@ export default function WeeklyPlanner() {
 		setAssignedShifts((prev) =>
 			prev.filter((s) => !(s.email === selectedRow.user.email && s.shift_date === selectedDayKey)),
 		);
-		setIsDirty(true);
+		markUnsaved(currentWeekId);
 		setDialogOpen(false);
 	};
 
@@ -547,10 +594,7 @@ export default function WeeklyPlanner() {
 			});
 			await insertShift(nested);
 
-			const refreshed = await getAllShifts();
-			setAssignedShifts(refreshed);
-			setDbShifts(refreshed);
-			setIsDirty(false);
+			applySavedWeek(currentWeekId, await getAllShifts());
 			toast.success(
 				`Schedule saved — ${weekShifts.length} shift${weekShifts.length !== 1 ? "s" : ""}`,
 			);
@@ -571,10 +615,7 @@ export default function WeeklyPlanner() {
 		setIsClearing(true);
 		try {
 			if (existingDbShifts.length > 0) await clearShifts(existingDbShifts);
-			const refreshed = await getAllShifts();
-			setAssignedShifts(refreshed);
-			setDbShifts(refreshed);
-			setIsDirty(false);
+			applySavedWeek(currentWeekId, await getAllShifts());
 			toast.success(`Cleared all shifts for ${currentWeek}`);
 		} catch {
 			toast.error("Could not clear shifts. Please try again.");
@@ -582,6 +623,88 @@ export default function WeeklyPlanner() {
 			setIsClearing(false);
 			setClearDialogOpen(false);
 		}
+	};
+
+	// ── Quick fill ─────────────────────────────────────────────────────────────
+
+	const addFilledShifts = (added: Shift[], title: string, notes: string[]) => {
+		const description = notes.length > 0 ? notes.join(" ") : undefined;
+		if (added.length === 0) {
+			toast.info(title, { id: QUICK_FILL_TOAST, description, duration: 10000, action: undefined });
+			return;
+		}
+		setAssignedShifts((prev) => [...prev, ...added]);
+		markUnsaved(currentWeekId);
+		toast.success(title, {
+			id: QUICK_FILL_TOAST,
+			description,
+			duration: 15000,
+			action: {
+				label: "Undo",
+				// By identity: a filled shift edited since then is the manager's own.
+				onClick: () => {
+					const filled = new Set(added);
+					setAssignedShifts((prev) => prev.filter((s) => !filled.has(s)));
+				},
+			},
+		});
+	};
+
+	const plural = (n: number) => `${n} shift${n !== 1 ? "s" : ""}`;
+
+	const handleFillRegularStaff = async () => {
+		setIsFilling(true);
+		try {
+			const timetables = await getTimetablesForUsers([...fixEmails]);
+			const { added, noTimetable, needsAttention } = fillFromTimetables({
+				rows: employeeRows,
+				stores,
+				shifts: assignedShifts,
+				weekDayKeys,
+				timetables,
+			});
+			const notes: string[] = [];
+			if (noTimetable.length > 0) {
+				notes.push(`No timetable in User Management: ${noTimetable.join(", ")}.`);
+			}
+			if (needsAttention.length > 0) {
+				notes.push(`Some days have no hours or store yet: ${needsAttention.join(", ")}.`);
+			}
+			addFilledShifts(
+				added,
+				added.length > 0
+					? `Added ${plural(added.length)} for regular staff. Save when ready.`
+					: "No regular staff shifts to add",
+				notes,
+			);
+		} catch {
+			toast.error("Could not load the timetables. Please try again.");
+		} finally {
+			setIsFilling(false);
+		}
+	};
+
+	const handleCopyLastWeek = () => {
+		const { added, unavailable, found } = copyPreviousWeek({
+			rows: employeeRows,
+			stores,
+			shifts: assignedShifts,
+			weekDayKeys,
+			previousDayKeys: weekDays.map((d) => format(addDays(d, -7), "yyyy-MM-dd")),
+		});
+		const notes: string[] = [];
+		if (unavailable > 0) {
+			notes.push(`${plural(unavailable)} left out: the student isn't available this week.`);
+		}
+		addFilledShifts(
+			added,
+			added.length > 0
+				? `Copied ${plural(added.length)} from last week. Save when ready.`
+				: found === 0
+					? "Last week has no shifts to copy"
+					: "Nothing new to copy from last week",
+			notes,
+		);
 	};
 
 	const handleGenerate = async () => {
@@ -654,7 +777,7 @@ export default function WeeklyPlanner() {
 				const withoutWeek = prev.filter((s) => !weekDayKeys.includes(s.shift_date));
 				return [...withoutWeek, ...result.shifts];
 			});
-			setIsDirty(true);
+			markUnsaved(weekObj.id);
 			setAiDialogOpen(false);
 			setAiNote("");
 			toast.success(`Generated ${result.shifts.length} shifts — review and save when ready`);
@@ -706,6 +829,11 @@ export default function WeeklyPlanner() {
 									{weeks.map((w) => (
 										<DropdownMenuRadioItem key={w.id} value={w.id}>
 											{weekLabelWithYear(w)}
+											{unsavedWeekIds.includes(w.id) && (
+												<span className="ml-auto text-xs text-amber-600 dark:text-amber-400">
+													Unsaved
+												</span>
+											)}
 										</DropdownMenuRadioItem>
 									))}
 								</DropdownMenuRadioGroup>
@@ -716,17 +844,49 @@ export default function WeeklyPlanner() {
 					<p className="text-sm text-muted-foreground">No weeks configured</p>
 				)}
 
-				<div className="flex items-center gap-2 shrink-0">
+				<div className="flex flex-wrap items-center justify-center gap-2 sm:justify-end">
 					{currentWeek !== "null" && (
 						<span className="text-xs text-muted-foreground hidden sm:block">
 							{weekShifts.length} shift{weekShifts.length !== 1 ? "s" : ""} planned
 						</span>
 					)}
-					{isDirty && (
-						<span className="text-xs font-medium text-amber-600 dark:text-amber-400 hidden sm:block">
-							Unsaved changes
+					{(isDirty || otherUnsavedWeeks.length > 0) && (
+						<span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+							{isDirty
+								? "Unsaved changes"
+								: `Unsaved: ${otherUnsavedWeeks.map((w) => w.week_label).join(", ")}`}
 						</span>
 					)}
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button variant="outline" size="sm" disabled={currentWeek === "null" || isBusy}>
+								<Wand2 className="h-3.5 w-3.5 mr-1.5" />
+								{isFilling ? "Filling…" : "Quick fill"}
+								<ChevronDown className="h-3.5 w-3.5 ml-1 opacity-50" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="w-72" align="end">
+							<DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+								Only fills empty days. Nothing is saved yet.
+							</DropdownMenuLabel>
+							<DropdownMenuItem onSelect={handleFillRegularStaff} className="items-start gap-3">
+								<Users className="mt-0.5 h-4 w-4" />
+								<div>
+									<p className="font-medium">Regular staff</p>
+									<p className="text-xs text-muted-foreground">From their weekly timetables</p>
+								</div>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={handleCopyLastWeek} className="items-start gap-3">
+								<CopyPlus className="mt-0.5 h-4 w-4" />
+								<div>
+									<p className="font-medium">Copy last week</p>
+									<p className="text-xs text-muted-foreground">
+										Students only where they&apos;re available
+									</p>
+								</div>
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 					<Button
 						variant="outline"
 						size="sm"
@@ -751,9 +911,10 @@ export default function WeeklyPlanner() {
 						size="sm"
 						onClick={() => setColorMode((v) => !v)}
 						title="Toggle store colours"
+						aria-label="Colours"
 					>
-						<Palette className="h-3.5 w-3.5 mr-1.5" />
-						Colours
+						<Palette className="h-3.5 w-3.5 2xl:mr-1.5" />
+						<span className="hidden 2xl:inline">Colours</span>
 					</Button>
 					<Button
 						variant="outline"
@@ -769,9 +930,11 @@ export default function WeeklyPlanner() {
 							})
 						}
 						disabled={weekShifts.length === 0 || currentWeek === "null"}
+						title="Export to Excel"
+						aria-label="Export Excel"
 					>
-						<FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-						Export Excel
+						<FileSpreadsheet className="h-3.5 w-3.5 2xl:mr-1.5" />
+						<span className="hidden 2xl:inline">Export Excel</span>
 					</Button>
 					<Button
 						// variant={process.env.NODE_ENV !== "development" ? "ghost" : "outline"}
@@ -779,7 +942,7 @@ export default function WeeklyPlanner() {
 						size="sm"
 						onClick={() => setAiDialogOpen(true)}
 						// disabled={process.env.NODE_ENV !== "development" || currentWeek === "null"}
-						disabled={currentWeek === "null"}
+						disabled={currentWeek === "null" || isBusy}
 					>
 						<Sparkles className="h-3.5 w-3.5 mr-1.5" />
 						AI Generate
@@ -788,16 +951,20 @@ export default function WeeklyPlanner() {
 						variant="outline"
 						size="sm"
 						onClick={() => setClearDialogOpen(true)}
-						disabled={(weekShifts.length === 0 && !weekHasDbShifts) || currentWeek === "null"}
+						title="Clear week"
+						aria-label="Clear week"
+						disabled={
+							(weekShifts.length === 0 && !weekHasDbShifts) || currentWeek === "null" || isBusy
+						}
 					>
-						<Trash2 className="h-3.5 w-3.5 mr-1.5" />
-						Clear week
+						<Trash2 className="h-3.5 w-3.5 2xl:mr-1.5" />
+						<span className="hidden 2xl:inline">Clear week</span>
 					</Button>
 					<Button
 						size="sm"
 						onClick={handleSaveSchedule}
 						disabled={
-							(weekShifts.length === 0 && !weekHasDbShifts) || currentWeek === "null" || isSaving
+							(weekShifts.length === 0 && !weekHasDbShifts) || currentWeek === "null" || isBusy
 						}
 					>
 						<Save className="h-3.5 w-3.5 mr-1.5" />
@@ -1377,10 +1544,7 @@ export default function WeeklyPlanner() {
 											<td className="border-r" />
 											<td className="px-1 py-1.5 text-center text-[11px] font-bold">
 												{fmt(
-													weekShifts.reduce(
-														(sum, s) => sum + getShiftWorkedHours(s) + getShiftAbsenceHours(s),
-														0,
-													),
+													weekShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0),
 												)}
 											</td>
 										</tr>
