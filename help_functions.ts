@@ -1,6 +1,6 @@
 import { Availability, DayAvailability, Shift, User, Week } from "./types";
 import { Sun, Sunset, Clock, X } from "lucide-react";
-import { addDays, getISOWeek, getISOWeekYear } from "date-fns";
+import { addDays, differenceInCalendarWeeks, getISOWeek, getISOWeekYear } from "date-fns";
 
 const getInitials = (name: string) => {
   return name
@@ -221,6 +221,35 @@ function weekLabelWithYear(week: Pick<Week, "week_label" | "year">): string {
   return `${week.week_label} · ${week.year}`;
 }
 
+/** How many weeks ahead of today a week is: 0 is this week, 1 next week, -1 last week. */
+function weeksFromNow(week: Pick<Week, "week_number" | "year">, today: Date = new Date()): number {
+  return differenceInCalendarWeeks(getWeekStartDate(week.week_number, week.year), today, {
+    weekStartsOn: 1,
+  });
+}
+
+/** "This week", "Next week" or "In 2 weeks"; null for weeks where the date says enough. */
+function relativeWeekLabel(
+  week: Pick<Week, "week_number" | "year">,
+  today: Date = new Date(),
+): string | null {
+  return ["This week", "Next week", "In 2 weeks"][weeksFromNow(week, today)] ?? null;
+}
+
+/**
+ * The week the planner should open on. Managers plan ahead, never the running
+ * week, so take the first week after this one; without one, fall back to the
+ * most relevant week there is.
+ */
+function pickPlanningWeek<W extends Pick<Week, "id" | "week_number" | "year">>(
+  weeks: W[],
+  today: Date = new Date(),
+): W | null {
+  const ahead = weeks.filter((w) => weeksFromNow(w, today) > 0);
+  if (ahead.length === 0) return pickDefaultWeek(weeks, today);
+  return ahead.reduce((a, b) => (weeksFromNow(b, today) < weeksFromNow(a, today) ? b : a));
+}
+
 /**
  * The week a schedule view should open on: the week containing today, else the
  * most recent week that already started, else the earliest one.
@@ -359,6 +388,9 @@ export {
   isoWeekId,
   weekLabelWithYear,
   pickDefaultWeek,
+  pickPlanningWeek,
+  weeksFromNow,
+  relativeWeekLabel,
   findWeekByKey,
   getAvailabilityForDate,
   getShiftWorkedHours,

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
 	Dialog,
 	DialogContent,
@@ -13,16 +12,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Calendar, Users, Check, X, Save, CalendarDays, UserPlus } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Week, User } from "@/types";
-import { getWeekDateRange, getWeekStartDate, getInitials } from "@/help_functions";
+import { getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
 import { getISOWeek, getISOWeekYear, addWeeks } from "date-fns";
 
 import {
 	getAllWeeks,
 	getAllUsers,
-	getTotalStudents,
+	getRepliesByWeek,
 	upsertWeeks,
 	deleteWeek,
 	deactivateWeek,
@@ -32,17 +31,10 @@ import {
 	setWeekAccess,
 } from "@/action/supabase";
 import AdminSkeleton from "@/components/admin-skeleton";
+import { WeekCard, WeekRow, type WeekInfo } from "./week-overview";
 
-// Get the current ISO week number and ISO week-year. Note the year is the ISO
-// week-year, not the calendar year: e.g. Jan 1 2027 (a Friday) belongs to
-// 2026-W53, so this returns { week: 53, year: 2026 }.
-function getCurrentWeek() {
-	const now = new Date();
-	return {
-		week: getISOWeek(now),
-		year: getISOWeekYear(now),
-	};
-}
+// Weeks shown ahead of this one, and how many each "Show more weeks" adds.
+const WEEKS_AHEAD = 4;
 
 // Generate a list of consecutive ISO weeks starting from the given week.
 // Walks forward one week at a time off the week's Monday so the numbering and
@@ -66,30 +58,22 @@ function generateWeeksList(startWeek: number, startYear: number, count: number =
 	return weeks;
 }
 
-// Get the date range for a week
-
 export default function AdminPage() {
-	const [selectedWeeks, setSelectedWeeks] = useState<Set<string>>(new Set());
-	const [saving, setSaving] = useState(false);
 	const [loading, setLoading] = useState(true);
-	const [totalStudents, setTotalStudents] = useState<number | null>(null);
 	const [weeks, setWeeks] = useState<Week[]>([]);
-	const [deactiveWeek, setDeactiveWeek] = useState<string | null>(null);
-	const [activatingWeekId, setActivatingWeekId] = useState<string | null>(null);
-	const [deletingWeek, setDeletingWeek] = useState<string | null>(null);
-	const [confirmDeactivateWeek, setConfirmDeactivateWeek] = useState<{
-		id: string;
-		number: number;
-	} | null>(null);
-	const [confirmActivateWeek, setConfirmActivateWeek] = useState<{
-		id: string;
-		number: number;
-	} | null>(null);
-	const [confirmDeleteWeek, setConfirmDeleteWeek] = useState<{ id: string; number: number } | null>(
-		null,
-	);
 	const [students, setStudents] = useState<User[]>([]);
-	// week_id -> emails individually granted access, for the card indicator.
+	// week_id -> emails that sent in availability; null when it could not be loaded.
+	const [replies, setReplies] = useState<Record<string, string[]> | null>({});
+	const [weeksAhead, setWeeksAhead] = useState(WEEKS_AHEAD);
+	const [showPast, setShowPast] = useState(false);
+
+	const [confirmOpen, setConfirmOpen] = useState<Week[] | null>(null);
+	const [confirmClose, setConfirmClose] = useState<Week | null>(null);
+	const [confirmDelete, setConfirmDelete] = useState<Week | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [missingWeek, setMissingWeek] = useState<WeekInfo | null>(null);
+
+	// week_id -> emails individually granted access.
 	const [weekAccessMap, setWeekAccessMap] = useState<Record<string, string[]>>({});
 	// Per-week "open for specific people" dialog state.
 	const [accessWeek, setAccessWeek] = useState<Week | null>(null);
@@ -98,24 +82,33 @@ export default function AdminPage() {
 	const [savingAccess, setSavingAccess] = useState(false);
 
 	const fetchData = async () => {
-		const count = await getTotalStudents();
-		const weeks = await getAllWeeks();
-		const users = await getAllUsers();
-		const accessMap = await getAllWeekAccess();
-		setTotalStudents(count);
-		setWeeks(weeks);
+		const [allWeeks, users, accessMap] = await Promise.all([
+			getAllWeeks(),
+			getAllUsers(),
+			getAllWeekAccess(),
+		]);
+		const recentIds = allWeeks.filter((w) => weeksFromNow(w) >= 0).map((w) => w.id);
+		const replyMap = await getRepliesByWeek(recentIds).catch((error) => {
+			console.error("Error loading replies:", error);
+			toast.error("Couldn't load who has replied");
+			return null;
+		});
+		setWeeks(allWeeks);
 		setStudents(
 			users
 				.filter((u) => u.allowed && u.role === "student")
 				.sort((a, b) => a.first_name.localeCompare(b.first_name)),
 		);
 		setWeekAccessMap(accessMap);
+		setReplies(replyMap);
 		setLoading(false);
 	};
 
 	// Display name for an email, falling back to the email itself.
-	const displayName = (email: string) =>
-		students.find((s) => s.email === email)?.first_name ?? email;
+	const displayName = (email: string) => {
+		const student = students.find((s) => s.email === email);
+		return student ? student.nickname || student.first_name : email;
+	};
 
 	async function openAccessDialog(week: Week) {
 		setAccessWeek(week);
@@ -173,463 +166,308 @@ export default function AdminPage() {
 	}
 
 	useEffect(() => {
-		fetchData();
+		const load = async () => {
+			await fetchData();
+		};
+		load();
 	}, []);
 
-	const current = getCurrentWeek();
-	const weeksList = generateWeeksList(current.week, current.year).filter(
-		(week) => !weeks.some((w) => w.id === week.id),
+	const today = new Date();
+	const nextMonday = addWeeks(getWeekStartDate(getISOWeek(today), getISOWeekYear(today)), 1);
+	const byDate = (a: Week, b: Week) => weeksFromNow(a) - weeksFromNow(b);
+
+	const toInfo = (week: Week): WeekInfo => {
+		const saved = weeks.find((w) => w.id === week.id);
+		const replied = new Set(replies?.[week.id] ?? []);
+		return {
+			week: saved ?? week,
+			status: !saved ? "new" : saved.is_active === false ? "closed" : "open",
+			studentCount: students.length,
+			missing: replies ? students.filter((s) => !replied.has(s.email)) : null,
+			openFor: (weekAccessMap[week.id] ?? []).map(displayName),
+		};
+	};
+
+	// Every saved week ahead is listed, however far; the gaps are filled with
+	// weeks that can still be opened.
+	const candidates = generateWeeksList(
+		getISOWeek(nextMonday),
+		getISOWeekYear(nextMonday),
+		weeksAhead,
 	);
+	const savedAhead = weeks.filter((w) => weeksFromNow(w) > 0);
+	const ahead = [
+		...savedAhead,
+		...candidates.filter((c) => !savedAhead.some((w) => w.id === c.id)),
+	]
+		.sort(byDate)
+		.map(toInfo);
+	const planningWeeks = ahead.filter(({ week }) => weeksFromNow(week) <= 2);
+	const laterWeeks = ahead.filter(({ week }) => weeksFromNow(week) > 2);
+	const unopenedLater = laterWeeks.filter((w) => w.status === "new").map((w) => w.week);
+	const lastShown = ahead.length > 0 ? weeksFromNow(ahead[ahead.length - 1].week) : 0;
 
-	// Separate active and deactivated weeks
-	const activeWeeks = weeks.filter((w) => w.is_active !== false);
-	const deactivatedWeeks = weeks.filter((w) => w.is_active === false);
+	const thisWeek = weeks.find((w) => weeksFromNow(w) === 0);
+	const pastWeeks = weeks
+		.filter((w) => weeksFromNow(w) < 0)
+		.sort((a, b) => byDate(b, a))
+		.map(toInfo);
 
-	function handleWeekToggle(weekId: string, checked: boolean) {
-		const newSelected = new Set(selectedWeeks);
-		if (checked) {
-			newSelected.add(weekId);
-		} else {
-			newSelected.delete(weekId);
-		}
-		setSelectedWeeks(newSelected);
-	}
+	const weekNames = (list: Week[]) =>
+		list.length === 1 ? `Week ${list[0].week_number}` : `${list.length} weeks`;
 
-	function handleSelectAll() {
-		const allIds = new Set(weeksList.map((w) => w.id));
-		setSelectedWeeks(allIds);
-	}
-
-	function handleClearAll() {
-		setSelectedWeeks(new Set());
-	}
-
-	async function handleSaveSelection() {
-		setSaving(true);
+	// Runs one confirmed change, then reloads so every count on the page is right.
+	async function run(action: () => Promise<unknown>, done: string, failed: string) {
+		setBusy(true);
 		try {
-			// Get the selected weeks data
-			const weeksToSave = weeksList.filter((week) => selectedWeeks.has(week.id));
-
-			// Save to Supabase
-			const result = await upsertWeeks(weeksToSave);
-
-			if (result) {
-				toast.success(`${selectedWeeks.size} weeks activated for availability collection`);
-				// Refresh the weeks list
-				await fetchData();
-				// Clear selection
-				setSelectedWeeks(new Set());
-			} else {
-				toast.error("Failed to save week selection");
-			}
+			if (!(await action())) throw new Error(failed);
+			toast.success(done);
 		} catch (error) {
-			console.error("Error saving weeks:", error);
-			toast.error("Failed to save week selection");
-		} finally {
-			setSaving(false);
+			console.error(failed, error);
+			toast.error(failed);
 		}
-	}
-
-	function handleDeactivateWeekClick(weekId: string, weekNumber: number) {
-		setConfirmDeactivateWeek({ id: weekId, number: weekNumber });
-	}
-
-	function handleActivateWeekClick(weekId: string, weekNumber: number) {
-		setConfirmActivateWeek({ id: weekId, number: weekNumber });
-	}
-
-	function handleDeleteWeekClick(weekId: string, weekNumber: number) {
-		setConfirmDeleteWeek({ id: weekId, number: weekNumber });
-	}
-
-	async function handleConfirmActivateWeek() {
-		if (!confirmActivateWeek) return;
-
-		setActivatingWeekId(confirmActivateWeek.id);
-		setConfirmActivateWeek(null);
 		try {
-			const result = await activateWeek(confirmActivateWeek.id);
-			if (result) {
-				toast.success(`Week ${confirmActivateWeek.number} activated successfully`);
-				await fetchData();
-			} else {
-				toast.error("Failed to activate week");
-			}
+			await fetchData();
 		} catch (error) {
-			console.error("Error activating week:", error);
-			toast.error("Failed to activate week");
+			console.error("Error refreshing weeks:", error);
+			toast.error("Couldn't refresh the page. Reload to see the latest.");
 		} finally {
-			setActivatingWeekId(null);
+			setBusy(false);
+			setConfirmOpen(null);
+			setConfirmClose(null);
+			setConfirmDelete(null);
 		}
 	}
 
-	async function handleConfirmDeactivate() {
-		if (!confirmDeactivateWeek) return;
-
-		setDeactiveWeek(confirmDeactivateWeek.id);
-		setConfirmDeactivateWeek(null);
-		try {
-			const result = await deactivateWeek(confirmDeactivateWeek.id);
-			if (result) {
-				toast.success(`Week ${confirmDeactivateWeek.number} deactivated successfully`);
-				await fetchData();
-			} else {
-				toast.error("Failed to deactivate week");
-			}
-		} catch (error) {
-			console.error("Error deactivating week:", error);
-			toast.error("Failed to deactivate week");
-		} finally {
-			setDeactiveWeek(null);
-		}
-	}
-
-	async function handleConfirmDelete() {
-		if (!confirmDeleteWeek) return;
-
-		setDeletingWeek(confirmDeleteWeek.id);
-		setConfirmDeleteWeek(null);
-		try {
-			const result = await deleteWeek(confirmDeleteWeek.id);
-			if (result) {
-				toast.success(`Week ${confirmDeleteWeek.number} deleted successfully`);
-				await fetchData();
-			} else {
-				toast.error("Failed to delete week");
-			}
-		} catch (error) {
-			console.error("Error deleting week:", error);
-			toast.error("Failed to delete week");
-		} finally {
-			setDeletingWeek(null);
-		}
-	}
+	const openWeeks = (list: Week[]) =>
+		run(
+			async () => {
+				const isSaved = (week: Week) => weeks.some((w) => w.id === week.id);
+				const fresh = list.filter((w) => !isSaved(w));
+				if (fresh.length > 0 && !(await upsertWeeks(fresh))) return false;
+				for (const week of list.filter(isSaved)) {
+					if (!(await activateWeek(week.id))) return false;
+				}
+				return true;
+			},
+			`${weekNames(list)} opened for students`,
+			`Couldn't open ${weekNames(list)}`,
+		);
 
 	if (loading) {
 		return <AdminSkeleton />;
 	}
 
+	const actions = {
+		onOpen: (week: Week) => setConfirmOpen([week]),
+		onClose: setConfirmClose,
+		onDelete: setConfirmDelete,
+		onAccess: openAccessDialog,
+		onShowMissing: setMissingWeek,
+	};
+
 	return (
-		<div className="flex flex-col gap-6 p-6">
-			{/* Header */}
+		<div className="mx-auto flex w-full max-w-5xl flex-col gap-8 p-2 pb-12 sm:p-6">
 			<div>
-				<h1 className="text-2xl font-bold md:text-3xl">Admin Dashboard</h1>
-				<p className="text-muted-foreground">Manage availability requests for students</p>
+				<h1 className="text-2xl font-bold md:text-3xl">Dashboard</h1>
+				<p className="text-muted-foreground">
+					See who has replied and plan the weeks ahead
+				</p>
 			</div>
 
-			{/* Stats Cards */}
-			<div className="grid gap-4 sm:grid-cols-3">
-				<Card>
-					<CardContent className="flex items-center gap-4 pt-6">
-						<div className="rounded-lg p-3 ">
-							<CalendarDays className="h-6 w-6" />
-						</div>
-						<div>
-							<p className="text-2xl font-bold">{activeWeeks.length}</p>
-							<p className="text-sm text-muted-foreground">Active weeks</p>
-						</div>
-					</CardContent>
-				</Card>
-				<Card>
-					<CardContent className="flex items-center gap-4 pt-6">
-						<div className="rounded-lg  p-3">
-							<Calendar className="h-6 w-6" />
-						</div>
-						<div>
-							<p className="text-2xl font-bold">Week {current.week}</p>
-							<p className="text-sm text-muted-foreground">Current week</p>
-						</div>
-					</CardContent>
-				</Card>
-				<Card>
-					<CardContent className="flex items-center gap-4 pt-6">
-						<div className="rounded-lg ">
-							<Users className="h-6 w-6" />
-						</div>
-						<div>
-							<p className="text-2xl font-bold">{totalStudents ?? "--"}</p>
-							<p className="text-sm text-muted-foreground">Students</p>
-						</div>
-					</CardContent>
-				</Card>
-			</div>
+			<section aria-labelledby="planning-title">
+				<h2 id="planning-title" className="mb-3 text-lg font-semibold">
+					Weeks to plan
+				</h2>
+				<div className="grid gap-4 md:grid-cols-2">
+					{planningWeeks.map((info) => (
+						<WeekCard key={info.week.id} info={info} {...actions} />
+					))}
+				</div>
+			</section>
 
-			{/* Week Selection */}
-			<Card>
-				<CardHeader>
-					<CardTitle className="flex items-center gap-2">
-						<Calendar className="h-5 w-5" />
-						Select Weeks for Availability
-					</CardTitle>
-					<CardDescription>
-						Choose which weeks students should submit their availability for.
-					</CardDescription>
-				</CardHeader>
-				<CardContent className="space-y-4">
-					{/* Action Buttons */}
-					<div className="flex flex-wrap items-center gap-3">
-						<Button variant="outline" size="sm" onClick={handleSelectAll}>
-							<Check className="mr-2 h-4 w-4" />
-							Select All
+			<section aria-labelledby="later-title">
+				<div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+					<h2 id="later-title" className="text-lg font-semibold">
+						Later weeks
+					</h2>
+					{unopenedLater.length > 1 && (
+						<Button variant="outline" size="sm" onClick={() => setConfirmOpen(unopenedLater)}>
+							Open {unopenedLater.length} new weeks
 						</Button>
-						<Button variant="outline" size="sm" onClick={handleClearAll}>
-							<X className="mr-2 h-4 w-4" />
-							Clear All
-						</Button>
-						<div className="flex-1" />
-						<Button onClick={handleSaveSelection} disabled={saving || selectedWeeks.size === 0}>
-							{saving ? (
-								"Saving..."
-							) : (
-								<>
-									<Save className="mr-2 h-4 w-4" />
-									Save Selection
-								</>
-							)}
-						</Button>
+					)}
+				</div>
+				<div className="divide-y rounded-xl border bg-card">
+					{laterWeeks.map((info) => (
+						<WeekRow key={info.week.id} info={info} {...actions} />
+					))}
+				</div>
+				<Button
+					variant="ghost"
+					size="sm"
+					className="mt-2"
+					onClick={() => setWeeksAhead(lastShown + WEEKS_AHEAD)}
+				>
+					Show more weeks
+				</Button>
+			</section>
+
+			{thisWeek && (
+				<section aria-labelledby="current-title">
+					<h2 id="current-title" className="mb-3 text-lg font-semibold">
+						This week
+					</h2>
+					<div className="rounded-xl border bg-card">
+						<WeekRow info={toInfo(thisWeek)} past {...actions} />
 					</div>
+				</section>
+			)}
 
-					{/* Week Grid */}
-					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						{weeksList.map((week, index) => {
-							const isSelected = selectedWeeks.has(week.id);
-							const isCurrent = index === 0;
-
-							return (
-								<div
-									key={week.id}
-									className={`flex items-center gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/50 ${
-										isSelected ? "border-primary bg-primary/5" : ""
-									} ${isCurrent ? "ring-2 ring-blue-200 ring-offset-2" : ""}`}
-								>
-									<Checkbox
-										id={week.id}
-										checked={isSelected}
-										onCheckedChange={(checked) => handleWeekToggle(week.id, checked as boolean)}
-									/>
-									<label htmlFor={week.id} className="flex-1 cursor-pointer">
-										<div className="flex items-center gap-2">
-											<span className="font-medium">{week.week_label}</span>
-											{/* {isCurrent && (
-												<span className="rounded px-2 py-0.5 text-xs font-medium">Current</span>
-											)} */}
-										</div>
-										<p className="text-sm text-muted-foreground">
-											{getWeekDateRange(week.week_number, week.year)}
-										</p>
-									</label>
-								</div>
-							);
-						})}
-					</div>
-
-					{/* Selected Summary */}
-					{selectedWeeks.size > 0 && (
-						<div className="rounded-lg bg-muted p-4">
-							<p className="mb-2 text-sm font-medium">Selected weeks ({selectedWeeks.size}):</p>
-							<div className="flex flex-wrap gap-2">
-								{Array.from(selectedWeeks)
-									.sort()
-									.map((weekId) => {
-										const week = weeksList.find((w) => w.id === weekId);
-										return week ? (
-											<span
-												key={weekId}
-												className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
-											>
-												Week {week.week_number}
-											</span>
-										) : null;
-									})}
-							</div>
+			{pastWeeks.length > 0 && (
+				<section>
+					<h2>
+						<button
+							type="button"
+							aria-expanded={showPast}
+							onClick={() => setShowPast((v) => !v)}
+							className="flex w-full items-center justify-between rounded-md py-1 text-left text-lg font-semibold"
+						>
+							<span>
+								Past weeks{" "}
+								<span className="font-normal text-muted-foreground">({pastWeeks.length})</span>
+							</span>
+							<ChevronDown
+								className={`h-5 w-5 text-muted-foreground transition-transform ${showPast ? "rotate-180" : ""}`}
+							/>
+						</button>
+					</h2>
+					{showPast && (
+						<div className="mt-2 divide-y rounded-xl border bg-card">
+							{pastWeeks.map((info) => (
+								<WeekRow key={info.week.id} info={info} past {...actions} />
+							))}
 						</div>
 					)}
-				</CardContent>
-			</Card>
-
-			{activeWeeks.length > 0 && (
-				<div>
-					<h2 className="mb-4 text-xl font-semibold">Active Weeks</h2>
-					<div className="grid gap-4">
-						{activeWeeks
-							.sort((a, b) => a.week_number - b.week_number)
-							.map((week) => {
-								return (
-									<Card
-										key={week.id}
-										className="border-blue-200 bg-blue-50/50 dark:border-blue-900 dark:bg-blue-900/10 transition-colors"
-									>
-										<CardContent className="p-6">
-											<div className="flex items-center justify-between">
-												<div className="flex items-center gap-3">
-													<div className="rounded-full bg-blue-100 dark:bg-blue-900 p-2 text-blue-600 dark:text-blue-400">
-														<Calendar className="h-5 w-5" />
-													</div>
-													<div>
-														<p className="font-medium text-lg">Week {week.week_number}</p>
-														<p className="text-sm text-muted-foreground">
-															{getWeekDateRange(week.week_number, week.year)} • Year {week.year}
-														</p>
-													</div>
-												</div>
-												<div className="flex items-center gap-3">
-													<span className="rounded-full bg-blue-100 dark:bg-blue-900 px-3 py-1 text-xs font-medium text-blue-700 dark:text-blue-400">
-														Active
-													</span>
-													<Button
-														variant="outline"
-														size="sm"
-														// className="text-amber-600 hover:text-amber-700 border-amber-200 hover:bg-amber-50 dark:text-amber-400 dark:hover:text-amber-300 dark:border-amber-800 dark:hover:bg-amber-900/20"
-														onClick={() => handleDeactivateWeekClick(week.id, week.week_number)}
-														disabled={deactiveWeek === week.id}
-													>
-														{deactiveWeek === week.id ? (
-															"Deactivating..."
-														) : (
-															<>
-																<X className="mr-2 h-4 w-4" />
-																Deactivate
-															</>
-														)}
-													</Button>
-												</div>
-											</div>
-										</CardContent>
-									</Card>
-								);
-							})}
-					</div>
-				</div>
+				</section>
 			)}
 
-			{deactivatedWeeks.length > 0 && (
-				<div>
-					<h2 className="mb-4 text-xl font-semibold">Deactivated Weeks</h2>
-					<div className="grid gap-4">
-						{deactivatedWeeks
-							.sort((a, b) => a.week_number - b.week_number)
-							.map((week) => {
-								return (
-									<Card
-										key={week.id}
-										className="border-gray-200 bg-gray-50/50 dark:border-gray-800 dark:bg-gray-900/10 transition-colors"
-									>
-										<CardContent className="p-6">
-											<div className="flex items-center justify-between">
-												<div className="flex items-center gap-3">
-													<div className="rounded-full bg-gray-100 dark:bg-gray-900 p-2 text-gray-600 dark:text-gray-400">
-														<Calendar className="h-5 w-5" />
-													</div>
-													<div>
-														<p className="font-medium text-lg">Week {week.week_number}</p>
-														<p className="text-sm text-muted-foreground">
-															{getWeekDateRange(week.week_number, week.year)} • Year {week.year}
-														</p>
-														{(weekAccessMap[week.id]?.length ?? 0) > 0 && (
-															<p className="mt-1 flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-																<UserPlus className="h-3.5 w-3.5" />
-																Open for{" "}
-																{weekAccessMap[week.id].map((e) => displayName(e)).join(", ")}
-															</p>
-														)}
-													</div>
-												</div>
-												<div className="flex items-center gap-3">
-													<span className="rounded-full bg-gray-100 dark:bg-gray-900 px-3 py-1 text-xs font-medium text-gray-700 dark:text-gray-400">
-														Deactivated
-													</span>
-													<Button
-														variant="outline"
-														size="sm"
-														onClick={() => openAccessDialog(week)}
-													>
-														<UserPlus className="mr-2 h-4 w-4" />
-														Open for specific people
-													</Button>
-													<Button
-														variant="outline"
-														size="sm"
-														className="bg-blue-100 dark:bg-blue-900 px-3 py-1 text-xs font-medium text-blue-500 dark:text-blue-400"
-														onClick={() => handleActivateWeekClick(week.id, week.week_number)}
-														disabled={activatingWeekId === week.id}
-													>
-														{activatingWeekId === week.id ? (
-															"Activating..."
-														) : (
-															<>
-																<Check className="mr-2 h-4 w-4" />
-																Activate
-															</>
-														)}
-													</Button>
-													<Button
-														variant="outline"
-														size="sm"
-														// className="text-red-600 hover:text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:border-red-800 dark:hover:bg-red-900/20"
-														onClick={() => handleDeleteWeekClick(week.id, week.week_number)}
-														disabled={deletingWeek === week.id}
-													>
-														{deletingWeek === week.id ? (
-															"Deleting..."
-														) : (
-															<>
-																<X className="mr-2 h-4 w-4" />
-																Delete
-															</>
-														)}
-													</Button>
-												</div>
-											</div>
-										</CardContent>
-									</Card>
-								);
-							})}
-					</div>
-				</div>
-			)}
-
-			{/* Confirmation Dialogs */}
-			<Dialog open={!!confirmDeactivateWeek} onOpenChange={() => setConfirmDeactivateWeek(null)}>
+			{/* Who hasn't replied */}
+			<Dialog open={!!missingWeek} onOpenChange={(open) => !open && setMissingWeek(null)}>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Confirm Week Deactivation</DialogTitle>
+						<DialogTitle>
+							{`Week ${missingWeek?.week.week_number}: ${missingWeek?.missing?.length} missing`}
+						</DialogTitle>
 						<DialogDescription>
-							Are you sure you want to deactivate Week {confirmDeactivateWeek?.number}?
+							Students who haven&apos;t sent their availability for this week.
 						</DialogDescription>
-						<DialogDescription className=" text-sm">
-							This will prevent students from submitting availability for this week, but all data
-							will be preserved.
+					</DialogHeader>
+					<ul className="max-h-80 space-y-1 overflow-y-auto">
+						{missingWeek?.missing?.map((student) => (
+							<li key={student.email} className="flex items-center gap-3 py-1.5">
+								<Avatar className="h-7 w-7">
+									<AvatarImage src={student.image} alt="" referrerPolicy="no-referrer" />
+									<AvatarFallback className="text-xs">
+										{getInitials(student.first_name)}
+									</AvatarFallback>
+								</Avatar>
+								<div className="min-w-0">
+									<p className="truncate text-sm font-medium">
+										{student.nickname || student.first_name}
+									</p>
+									<p className="truncate text-xs text-muted-foreground">{student.email}</p>
+								</div>
+							</li>
+						))}
+					</ul>
+				</DialogContent>
+			</Dialog>
+
+			{/* Confirmation dialogs */}
+			<Dialog open={!!confirmOpen} onOpenChange={(open) => !open && !busy && setConfirmOpen(null)}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Open {confirmOpen && weekNames(confirmOpen)} for students?</DialogTitle>
+						<DialogDescription>
+							{confirmOpen && confirmOpen.length > 1 && (
+								<>Weeks {confirmOpen.map((w) => w.week_number).join(", ")}. </>
+							)}
+							All students can send their availability. Those with a saved template are filled in
+							automatically and get a notification.
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>
-						<Button variant="outline" onClick={() => setConfirmDeactivateWeek(null)}>
+						<Button variant="outline" onClick={() => setConfirmOpen(null)} disabled={busy}>
 							Cancel
 						</Button>
-						<Button onClick={handleConfirmDeactivate} disabled={!!deactiveWeek}>
-							{deactiveWeek ? "Deactivating..." : "Deactivate Week"}
+						<Button onClick={() => confirmOpen && openWeeks(confirmOpen)} disabled={busy}>
+							{busy ? "Opening…" : "Open for students"}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
 
-			<Dialog open={!!confirmDeleteWeek} onOpenChange={() => setConfirmDeleteWeek(null)}>
+			<Dialog open={!!confirmClose} onOpenChange={(open) => !open && !busy && setConfirmClose(null)}>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Confirm Week Deletion</DialogTitle>
+						<DialogTitle>Close Week {confirmClose?.week_number} for students?</DialogTitle>
 						<DialogDescription>
-							Are you sure you want to delete Week {confirmDeleteWeek?.number}?
-						</DialogDescription>
-						<DialogDescription className=" text-sm">
-							This will permanently remove the week and all associated student data. This action
-							cannot be undone.
+							Students can no longer send or change their availability for this week. Everything
+							already sent is kept.
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>
-						<Button variant="outline" onClick={() => setConfirmDeleteWeek(null)}>
+						<Button variant="outline" onClick={() => setConfirmClose(null)} disabled={busy}>
 							Cancel
 						</Button>
-						<Button variant="destructive" onClick={handleConfirmDelete} disabled={!!deletingWeek}>
-							{deletingWeek ? "Deleting..." : "Delete Week"}
+						<Button
+							disabled={busy}
+							onClick={() =>
+								confirmClose &&
+								run(
+									() => deactivateWeek(confirmClose.id),
+									`Week ${confirmClose.week_number} closed for students`,
+									`Couldn't close Week ${confirmClose.week_number}`,
+								)
+							}
+						>
+							{busy ? "Closing…" : "Close week"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			<Dialog
+				open={!!confirmDelete}
+				onOpenChange={(open) => !open && !busy && setConfirmDelete(null)}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>
+							Delete Week {confirmDelete?.week_number} of {confirmDelete?.year}?
+						</DialogTitle>
+						<DialogDescription>
+							This permanently removes the week and all availability students sent for it. This
+							can&apos;t be undone.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => setConfirmDelete(null)} disabled={busy}>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							disabled={busy}
+							onClick={() =>
+								confirmDelete &&
+								run(
+									() => deleteWeek(confirmDelete.id),
+									`Week ${confirmDelete.week_number} deleted`,
+									`Couldn't delete Week ${confirmDelete.week_number}`,
+								)
+							}
+						>
+							{busy ? "Deleting…" : "Delete week"}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
@@ -643,7 +481,7 @@ export default function AdminPage() {
 						</DialogTitle>
 						<DialogDescription>
 							These students can submit and edit their availability for this week even though
-							it is deactivated for everyone else. They&apos;ll be emailed when added.
+							it is closed for everyone else. They&apos;ll be emailed when added.
 						</DialogDescription>
 					</DialogHeader>
 
@@ -696,33 +534,6 @@ export default function AdminPage() {
 								{savingAccess ? "Saving..." : "Save"}
 							</Button>
 						</div>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-
-			<Dialog open={!!confirmActivateWeek} onOpenChange={() => setConfirmActivateWeek(null)}>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>Confirm Week Activation</DialogTitle>
-						<DialogDescription>
-							Are you sure you want to activate Week {confirmActivateWeek?.number}?
-						</DialogDescription>
-						<DialogDescription className=" text-sm">
-							This will make the week available for students to submit their availability.
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setConfirmActivateWeek(null)}>
-							Cancel
-						</Button>
-						<Button
-							onClick={handleConfirmActivateWeek}
-							disabled={!!activatingWeekId}
-							className="bg-emerald-600 hover:bg-emerald-700 text-white"
-						>
-							<Check className="mr-2 h-4 w-4" />
-							{activatingWeekId ? "Activating..." : "Activate Week"}
-						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

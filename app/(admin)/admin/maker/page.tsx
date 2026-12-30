@@ -8,7 +8,14 @@ import WeeklyPlanner from "./weekly-planner";
  */
 export const maxDuration = 300;
 
-export default async function MakerPage() {
+export default async function MakerPage({
+	searchParams,
+}: {
+	searchParams: Promise<{ week?: string | string[] }>;
+}) {
+	// /admin/maker?week=2027-1 opens that week (the dashboard's Plan buttons).
+	const { week } = await searchParams;
+
 	// const isDev = process.env.NODE_ENV === "development";
 	// const betaEmails = (process.env.PLANNER_BETA_EMAILS ?? "")
 	// 	.split(",")
@@ -21,7 +28,7 @@ export default async function MakerPage() {
 	// 	isBetaUser = betaEmails.includes(session?.user?.email?.toLowerCase() ?? "");
 	// }
 
-	return <WeeklyPlanner />;
+	return <WeeklyPlanner initialWeekId={typeof week === "string" ? week : undefined} />;
 
 	// if (isDev || isBetaUser) {
 	// 	return <WeeklyPlanner />;
