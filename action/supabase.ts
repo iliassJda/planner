@@ -931,6 +931,29 @@ async function getAllAvailability() {
   return data as Availability[];
 }
 
+/**
+ * Who has sent in availability, per week. Limited to the given weeks so the
+ * result stays small however many old weeks there are. Throws rather than
+ * returning nothing, which would read as "nobody replied".
+ */
+async function getRepliesByWeek(weekIds: string[]): Promise<Record<string, string[]>> {
+  await requireAdmin();
+  if (weekIds.length === 0) return {};
+
+  const { data, error } = await supabaseAdmin
+    .from("Availability")
+    .select("week_id, email")
+    .in("week_id", weekIds);
+
+  if (error) throw new Error(error.message);
+
+  const map: Record<string, string[]> = {};
+  for (const row of data ?? []) {
+    (map[row.week_id as string] ??= []).push(row.email as string);
+  }
+  return map;
+}
+
 async function getComments() {
   await requireAdmin();
 
@@ -1397,6 +1420,7 @@ export {
   updateUserPermissions,
   updateUserStatus,
   getAllAvailability,
+  getRepliesByWeek,
   exportAvailability,
   getComments,
   deactivateWeek,

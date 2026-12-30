@@ -83,7 +83,8 @@ import {
 	getShiftWorkedHours,
 	getShiftAbsenceHours,
 	shiftHasBreak,
-	pickDefaultWeek,
+	pickPlanningWeek,
+	relativeWeekLabel,
 	weekLabelWithYear,
 } from "@/help_functions";
 import { exportWeekToExcel } from "@/lib/export-excel";
@@ -152,7 +153,7 @@ export type EmployeeRow = {
 	hasAvailability?: boolean;
 };
 
-export default function WeeklyPlanner() {
+export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: string }) {
 	const user = useUser();
 
 	// The selected week's id ("2026-26"). Labels repeat every year, so selecting
@@ -284,8 +285,10 @@ export default function WeeklyPlanner() {
 					a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
 				);
 				setWeeks(sortedWeeks);
-				// Open on this week rather than an empty "Select a week" screen.
-				setCurrentWeekId((cur) => (cur !== "null" ? cur : (pickDefaultWeek(sortedWeeks)?.id ?? "null")));
+				// Open on the week the link asked for, else the next week to plan.
+				const startWeek =
+					sortedWeeks.find((w) => w.id === initialWeekId) ?? pickPlanningWeek(sortedWeeks);
+				setCurrentWeekId((cur) => (cur !== "null" ? cur : (startWeek?.id ?? "null")));
 				setAvailabilityData(avails);
 				setStores(storeData);
 				setSelectedStoreId((cur) => cur || storeData[0]?.id || 0);
@@ -298,7 +301,7 @@ export default function WeeklyPlanner() {
 			}
 		};
 		fetchData();
-	}, [user]);
+	}, [user, initialWeekId]);
 
 	// ── Derived week data ──────────────────────────────────────────────────────
 
@@ -906,9 +909,13 @@ export default function WeeklyPlanner() {
 									{weeks.map((w) => (
 										<DropdownMenuRadioItem key={w.id} value={w.id}>
 											{weekLabelWithYear(w)}
-											{unsavedWeekIds.includes(w.id) && (
+											{unsavedWeekIds.includes(w.id) ? (
 												<span className="ml-auto text-xs text-amber-600 dark:text-amber-400">
 													Unsaved
+												</span>
+											) : (
+												<span className="ml-auto text-xs text-muted-foreground">
+													{relativeWeekLabel(w)}
 												</span>
 											)}
 										</DropdownMenuRadioItem>
