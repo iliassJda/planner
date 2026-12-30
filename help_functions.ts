@@ -221,6 +221,11 @@ function weekLabelWithYear(week: Pick<Week, "week_label" | "year">): string {
   return `${week.week_label} · ${week.year}`;
 }
 
+/** Employees added by hand get a made-up address (see createEmployee); don't show it. */
+function displayEmail(email: string): string {
+  return email.endsWith("@employee.local") ? "No email" : email;
+}
+
 /** How many weeks ahead of today a week is: 0 is this week, 1 next week, -1 last week. */
 function weeksFromNow(week: Pick<Week, "week_number" | "year">, today: Date = new Date()): number {
   return differenceInCalendarWeeks(getWeekStartDate(week.week_number, week.year), today, {
@@ -390,6 +395,7 @@ export {
   pickDefaultWeek,
   pickPlanningWeek,
   weeksFromNow,
+  displayEmail,
   relativeWeekLabel,
   findWeekByKey,
   getAvailabilityForDate,

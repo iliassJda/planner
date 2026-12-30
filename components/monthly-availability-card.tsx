@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getInitials } from "@/help_functions";
+import { displayEmail, getInitials } from "@/help_functions";
 import { AVAILABILITY_STYLES, getAvailabilityForDate } from "@/help_functions";
 import type { Availability, DayAvailability, User, Week } from "@/types";
 
@@ -243,7 +243,7 @@ export default function MonthlyAvailabilityCard({
                         <div>
                           <p className="text-sm font-medium">{entry.user.first_name}</p>
                           <p className="text-xs text-muted-foreground">
-                            {entry.user.email}
+                            {displayEmail(entry.user.email)}
                             {entry.hours > 0 && ` • ${entry.hours}h desired`}
                           </p>
                         </div>
