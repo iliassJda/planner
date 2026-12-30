@@ -141,6 +141,10 @@ const FALLBACK_STORE_COLORS: StoreColor[] = [
 	{ bg: "#fef08a", text: "#713f12", sub: "#92400e" }, // yellow
 ];
 
+const isPendingStudent = (u: User) => u.role === "student" && !u.allowed;
+
+const nameOf = (u: User) => u.nickname || u.first_name;
+
 export type EmployeeRow = {
 	user: User;
 	days: Record<string, { availability: DayAvailability; hours: number; week_id: string }>;
@@ -360,6 +364,13 @@ export default function WeeklyPlanner() {
 
 	const emailsWithAvailability = new Set(weekAvails.map((a) => a.email));
 
+	const weekShifts = assignedShifts.filter((s) => weekDayKeys.includes(s.shift_date));
+
+	// Accounts still waiting for approval stay out of the planner, except when they
+	// already have a shift this week: hiding that would hide hours that count.
+	const emailsWithShift = new Set(weekShifts.map((s) => s.email));
+	const isPlannable = (u: User) => !isPendingStudent(u) || emailsWithShift.has(u.email);
+
 	const employeeRows: EmployeeRow[] = [
 		// Fix employees grouped by store in defined order, then alphabetically within group
 		...users
@@ -381,7 +392,7 @@ export default function WeeklyPlanner() {
 		...weekAvails
 			.map((a): EmployeeRow | null => {
 				const u = users.find((u) => u.email === a.email);
-				if (!u || u.role === "fix") return null;
+				if (!u || u.role === "fix" || !isPlannable(u)) return null;
 				const days: EmployeeRow["days"] = {};
 				weekDays.forEach((day, i) => {
 					const key = format(day, "yyyy-MM-dd");
@@ -400,7 +411,13 @@ export default function WeeklyPlanner() {
 
 		// Students who did NOT submit availability
 		...users
-			.filter((u) => u.role !== "fix" && u.role !== "admin" && !emailsWithAvailability.has(u.email))
+			.filter(
+				(u) =>
+					u.role !== "fix" &&
+					u.role !== "admin" &&
+					!emailsWithAvailability.has(u.email) &&
+					isPlannable(u),
+			)
 			.sort((a, b) => (a.nickname || a.first_name).localeCompare(b.nickname || b.first_name))
 			.map((u) => ({
 				user: u,
@@ -410,7 +427,6 @@ export default function WeeklyPlanner() {
 			})),
 	];
 
-	const weekShifts = assignedShifts.filter((s) => weekDayKeys.includes(s.shift_date));
 	// Whether the DB still holds rows for this week, independent of local (unsaved) edits.
 	const weekHasDbShifts = dbShifts.some((s) => weekDayKeys.includes(s.shift_date) && s.id > 0);
 
@@ -436,6 +452,33 @@ export default function WeeklyPlanner() {
 				.filter((s) => s.store_id === storeId && s.shift_date === dayKey)
 				.map((s) => s.email),
 		).size;
+
+	// "Other" isn't a real store, so an empty day there is no gap; show it only when used.
+	const coverageRows = stores
+		.map((store) => ({
+			store,
+			isOther: otherStore?.id === store.id,
+			counts: weekDayKeys.map((dayKey) => staffAtStoreOnDay(store.id, dayKey)),
+		}))
+		.filter(({ isOther, counts }) => !isOther || counts.some((n) => n > 0));
+	const gapCount = coverageRows
+		.filter(({ isOther }) => !isOther)
+		.reduce((sum, { counts }) => sum + counts.filter((n) => n === 0).length, 0);
+
+	// People who share a name get something extra under it to tell them apart.
+	const nameCounts = new Map<string, number>();
+	for (const { user: u } of employeeRows) {
+		const key = nameOf(u).trim().toLowerCase();
+		nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+	}
+	const nameHint = (u: User) => {
+		if ((nameCounts.get(nameOf(u).trim().toLowerCase()) ?? 0) < 2) return null;
+		// Staff added by hand have a made-up address, so their store says more.
+		if (u.email.endsWith("@employee.local")) {
+			return stores.find((s) => s.id === u.store_id)?.name ?? null;
+		}
+		return u.email.split("@")[0];
+	};
 
 	const neuhausHoursAtStore = (storeId: number) =>
 		weekShifts
@@ -754,7 +797,7 @@ export default function WeeklyPlanner() {
 			const studentAvailabilities = weekAvails
 				.map((a) => {
 					const u = users.find((u) => u.email === a.email);
-					if (!u || u.role === "fix") return null;
+					if (!u || u.role === "fix" || isPendingStudent(u)) return null;
 					const days: Record<string, string> = {};
 					weekDayKeys.forEach((key, i) => {
 						days[key] = a[DAY_KEYS[i]];
@@ -1014,14 +1057,88 @@ export default function WeeklyPlanner() {
 
 			{/* Planning table */}
 			{currentWeek !== "null" && weekDays.length > 0 && (
-				<div className="rounded-xl border bg-card shadow-sm overflow-hidden">
+				<div className="@container">
+				<div className="flex flex-col gap-4 @5xl:flex-row @5xl:items-start">
+				{/* Store coverage: beside the planner when there is room, otherwise above it */}
+				<section
+					aria-labelledby="coverage-title"
+					className="rounded-xl border bg-card shadow-sm overflow-hidden @5xl:sticky @5xl:top-4 @5xl:order-last @5xl:w-64 @5xl:shrink-0"
+				>
+					<div className="flex items-baseline justify-between gap-2 px-3 py-3 border-b bg-muted/30">
+						<h2 id="coverage-title" className="font-semibold text-sm">
+							Staff per store
+						</h2>
+						{gapCount > 0 && (
+							<span
+								className="text-xs font-medium text-rose-700 dark:text-rose-300"
+								title="Store days with nobody planned"
+							>
+								{gapCount} {gapCount === 1 ? "gap" : "gaps"}
+							</span>
+						)}
+					</div>
+					<table className="w-full table-fixed text-xs">
+						<thead>
+							<tr className="text-muted-foreground">
+								<th className="w-24 @md:w-40 @5xl:w-[6.5rem]">
+									<span className="sr-only">Store</span>
+								</th>
+								{weekDays.map((day) => (
+									<th
+										key={day.toISOString()}
+										scope="col"
+										className="py-1.5 font-medium"
+										title={format(day, "EEEE d MMM")}
+									>
+										{format(day, "EEEEE")}
+									</th>
+								))}
+							</tr>
+						</thead>
+						<tbody>
+							{coverageRows.map(({ store, isOther, counts }) => {
+								const color = colorMode && !isOther ? getStoreColor(store.id) : null;
+								return (
+									<tr key={store.id} className="border-t">
+										<th
+											scope="row"
+											className="truncate py-1.5 pl-3 pr-1 text-left font-medium"
+											style={color ? { backgroundColor: color.bg, color: color.text } : undefined}
+											title={store.name}
+										>
+											{store.name}
+										</th>
+										{counts.map((count, i) => {
+											const isGap = count === 0 && !isOther;
+											return (
+												<td
+													key={weekDayKeys[i]}
+													className={cn(
+														"py-1.5 text-center tabular-nums",
+														isGap &&
+															"bg-rose-100 font-semibold text-rose-800 dark:bg-rose-950 dark:text-rose-200",
+													)}
+													title={`${store.name}, ${format(weekDays[i], "EEEE d MMM")}: ${count === 0 ? "nobody" : count} planned`}
+												>
+													{count}
+												</td>
+											);
+										})}
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</section>
+
+				<div className="min-w-0 flex-1 rounded-xl border bg-card shadow-sm overflow-hidden">
 					{/* Table caption */}
 					<div className="flex items-center justify-between px-4 py-3 border-b bg-muted/30">
 						<h2 className="font-semibold text-sm">{currentWeek}</h2>
 						<span className="text-xs text-muted-foreground">{employeeRows.length} employees</span>
 					</div>
 
-					<div className="overflow-auto max-h-[calc(100vh-260px)]">
+					<div className="overflow-auto max-h-[max(20rem,calc(100vh-320px))] @5xl:max-h-[calc(100vh-140px)]">
 						<table className="w-full border-collapse text-xs min-w-[900px]">
 							{/* ── Column group widths ── */}
 							<colgroup>
@@ -1036,22 +1153,23 @@ export default function WeeklyPlanner() {
 								<col className="w-16" />
 							</colgroup>
 
-							<thead>
-								<tr className="border-b bg-muted/20">
+							{/* Collapsed borders don't move with sticky cells, so these lines are shadows. */}
+							<thead className="[&_th]:shadow-[inset_-1px_-1px_0_var(--border)]">
+								<tr>
 									{/* Employee header */}
-									<th className="sticky left-0 top-0 z-40 bg-card text-left px-3 py-2.5 font-semibold text-[10px] uppercase tracking-widest text-muted-foreground border-r">
+									<th className="sticky left-0 top-0 z-40 bg-card text-left px-3 py-2.5 font-semibold text-xs uppercase tracking-widest text-muted-foreground">
 										Employee
 									</th>
 									{/* Day headers */}
 									{weekDays.map((day) => (
 										<th
 											key={day.toISOString()}
-											className="sticky top-0 z-20 bg-card px-2 py-2.5 text-center font-semibold border-r"
+											className="sticky top-0 z-20 bg-card px-2 py-2.5 text-center font-semibold"
 										>
-											<div className="text-foreground text-[11px]">
+											<div className="text-foreground text-xs">
 												{format(day, "EEE").toUpperCase()}
 											</div>
-											<div className="text-muted-foreground font-normal text-[10px] mt-0.5">
+											<div className="text-muted-foreground font-normal text-xs mt-0.5">
 												{format(day, "d MMM")}
 											</div>
 										</th>
@@ -1062,7 +1180,7 @@ export default function WeeklyPlanner() {
 										return (
 											<th
 												key={store.id}
-												className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold border-r text-[10px] uppercase tracking-wide text-muted-foreground"
+												className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground"
 												title={store.name}
 											>
 												<div className="flex flex-col items-center gap-1">
@@ -1083,11 +1201,11 @@ export default function WeeklyPlanner() {
 										);
 									})}
 									{/* ABSENT */}
-									<th className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold border-r text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">
+									<th className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold text-xs uppercase tracking-wide text-amber-600 dark:text-amber-400">
 										Absent
 									</th>
 									{/* TOTAL */}
-									<th className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold text-[10px] uppercase tracking-wide text-muted-foreground">
+									<th className="sticky top-0 z-20 bg-card px-1 py-2.5 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground">
 										Total
 									</th>
 								</tr>
@@ -1111,7 +1229,8 @@ export default function WeeklyPlanner() {
 											const target = entry.targetHours;
 											const isOver = target != null && assigned > target;
 											const isMatch = target != null && assigned === target && assigned > 0;
-											const displayName = entry.user.nickname || entry.user.first_name;
+											const displayName = nameOf(entry.user);
+											const hint = nameHint(entry.user);
 											const rowBg = idx % 2 === 0 ? "bg-card" : "bg-muted/[0.03]";
 
 											return (
@@ -1132,17 +1251,25 @@ export default function WeeklyPlanner() {
 																	src={entry.user.image || undefined}
 																	alt={displayName}
 																/>
-																<AvatarFallback className="text-[9px] font-bold bg-primary/5 text-primary">
+																<AvatarFallback className="text-xs font-bold bg-primary/5 text-primary">
 																	{getInitials(displayName)}
 																</AvatarFallback>
 															</Avatar>
 															<div className="min-w-0">
-																<p className="font-semibold truncate text-[11px] leading-tight">
+																<p className="font-semibold truncate text-xs leading-tight">
 																	{displayName}
 																</p>
+																{hint && (
+																	<p
+																		className="max-w-28 truncate leading-tight text-muted-foreground"
+																		title={hint}
+																	>
+																		{hint}
+																	</p>
+																)}
 																<p
 																	className={cn(
-																		"text-[9px] leading-tight font-medium mt-0.5",
+																		"whitespace-nowrap text-xs leading-tight font-medium mt-0.5",
 																		isMatch
 																			? "text-emerald-600 dark:text-emerald-400"
 																			: isOver
@@ -1151,13 +1278,13 @@ export default function WeeklyPlanner() {
 																	)}
 																>
 																	{assigned > 0
-																		? `${fmt(assigned)} assigned${target != null ? ` / ${fmt(target)}` : ""}`
+																		? `${fmt(assigned)} ${target != null ? `of ${fmt(target)}` : "planned"}`
 																		: target != null
-																			? `0 / ${fmt(target)}`
+																			? `0h of ${fmt(target) || "0h"}`
 																			: "No target"}
 																</p>
 																{entry.hasAvailability === false && (
-																	<span className="text-[8px] font-semibold uppercase tracking-wide text-rose-500 dark:text-rose-400 mt-0.5">
+																	<span className="block whitespace-nowrap text-xs font-medium leading-tight text-rose-700 dark:text-rose-300 mt-0.5">
 																		No availability
 																	</span>
 																)}
@@ -1213,7 +1340,7 @@ export default function WeeklyPlanner() {
 																		{shift.store_id != null && (
 																			<>
 																				<span
-																					className="font-mono font-bold text-[11px] leading-none tracking-tight"
+																					className="whitespace-nowrap font-bold text-xs leading-none tabular-nums"
 																					style={
 																						shiftColor ? { color: shiftColor.text } : undefined
 																					}
@@ -1221,14 +1348,15 @@ export default function WeeklyPlanner() {
 																					{shift.start_time}–{shift.end_time}
 																				</span>
 																				<span
-																					className="text-[9px] leading-none text-muted-foreground"
+																					className="text-xs leading-none text-muted-foreground"
 																					style={shiftColor ? { color: shiftColor.sub } : undefined}
 																				>
 																					{fmt(shift.hours)}
 																				</span>
 																				{shiftStore && (
 																					<span
-																						className="text-[9px] font-semibold leading-none truncate max-w-[90px] px-0.5 text-primary/70"
+																						className="truncate text-xs font-semibold leading-tight text-muted-foreground @5xl:max-w-[84px] @7xl:max-w-none"
+																						title={shift.custom_store_name || shiftStore.name}
 																						style={
 																							shiftColor ? { color: shiftColor.sub } : undefined
 																						}
@@ -1243,7 +1371,7 @@ export default function WeeklyPlanner() {
 																		{shift.absence_type && (
 																			<span
 																				className={cn(
-																					"text-[9px] font-bold uppercase tracking-wide px-1 py-0.5 rounded",
+																					"text-xs font-bold uppercase tracking-wide px-1 py-0.5 rounded",
 																					shift.store_id != null && "mt-0.5",
 																					shift.absence_type === "sick" &&
 																						"bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
@@ -1268,7 +1396,7 @@ export default function WeeklyPlanner() {
 																		{availStyle && !isUnavailable && (
 																			<span
 																				className={cn(
-																					"text-[10px] font-semibold",
+																					"text-xs font-semibold",
 																					availStyle.color,
 																				)}
 																			>
@@ -1290,11 +1418,11 @@ export default function WeeklyPlanner() {
 														return (
 															<td key={store.id} className="border-r px-1 py-2 text-center">
 																{h > 0 ? (
-																	<span className="text-[11px] font-semibold text-foreground">
+																	<span className="text-xs font-semibold text-foreground">
 																		{fmt(h)}
 																	</span>
 																) : (
-																	<span className="text-muted-foreground/30 text-[11px]">—</span>
+																	<span className="text-muted-foreground/30 text-xs">—</span>
 																)}
 															</td>
 														);
@@ -1303,81 +1431,27 @@ export default function WeeklyPlanner() {
 													{/* Absent */}
 													<td className="border-r px-1 py-2 text-center">
 														{absentHours > 0 ? (
-															<span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+															<span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
 																{fmt(absentHours)}
 															</span>
 														) : (
-															<span className="text-muted-foreground/30 text-[11px]">—</span>
+															<span className="text-muted-foreground/30 text-xs">—</span>
 														)}
 													</td>
 
 													{/* Total */}
 													<td className="px-1 py-2 text-center">
 														{assigned + absentHours > 0 ? (
-															<span className="text-[11px] font-semibold text-foreground">
+															<span className="text-xs font-semibold text-foreground">
 																{fmt(assigned + absentHours)}
 															</span>
 														) : (
-															<span className="text-muted-foreground/30 text-[11px]">—</span>
+															<span className="text-muted-foreground/30 text-xs">—</span>
 														)}
 													</td>
 												</tr>
 											);
 										})}
-
-										{/* Summary row */}
-										{/* <tr className="border-t-2 border-border/60 bg-muted/20 font-semibold">
-											<td className="sticky left-0 z-20 bg-muted/20 px-3 py-2 text-[10px] uppercase tracking-widest text-muted-foreground border-r">
-												Staff / Total
-											</td>
-											{weekDays.map((day) => {
-												const dayKey = format(day, "yyyy-MM-dd");
-												const count = staffOnDay(dayKey);
-												return (
-													<td key={dayKey} className="border-r px-1 py-2 text-center">
-														{count > 0 ? (
-															<span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-primary/10 text-primary text-[11px] font-bold mx-auto">
-																{count}
-															</span>
-														) : (
-															<span className="text-muted-foreground/30 text-[11px]">0</span>
-														)}
-													</td>
-												);
-											})}
-											{stores.map((store) => {
-												const total = totalStoreHours(store.id);
-												return (
-													<td
-														key={store.id}
-														className="border-r px-1 py-2 text-center text-foreground text-[11px]"
-													>
-														{total > 0 ? (
-															fmt(total)
-														) : (
-															<span className="text-muted-foreground/30">—</span>
-														)}
-													</td>
-												);
-											})}
-											<td className="border-r px-1 py-2 text-center text-[11px]">
-												{(() => {
-													const total = weekShifts
-														.filter((s) => s.absence_type)
-														.reduce((sum, s) => sum + s.hours, 0);
-													return total > 0 ? (
-														<span className="font-semibold text-amber-600 dark:text-amber-400">
-															{fmt(total)}
-														</span>
-													) : (
-														<span className="text-muted-foreground/30">—</span>
-													);
-												})()}
-											</td>
-											<td className="px-1 py-2 text-center text-foreground text-[11px]">
-												{fmt(weekShifts.filter((s) => !s.absence_type).reduce((s, sh) => s + sh.hours, 0))}
-											</td>
-										</tr> */}
 
 										{/* ── Stats summary ──────────────────────────────────── */}
 										{/* Spacer */}
@@ -1388,70 +1462,9 @@ export default function WeeklyPlanner() {
 											/>
 										</tr>
 
-										{/* STAFF PER DAY header */}
-										<tr className="bg-muted/10 border-b">
-											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground border-r">
-												Staff per Day
-											</td>
-											<td colSpan={7 + stores.length + 2} />
-										</tr>
-
-										{/* One row per store */}
-										{stores.map((store) => {
-											const color = getStoreColor(store.id);
-											const isOther = otherStore?.id === store.id;
-											return (
-												<tr key={`spd-${store.id}`} className="border-b">
-													<td
-														className="sticky left-0 z-20 px-3 py-1 border-r text-[10px] font-semibold"
-														style={
-															color && !isOther
-																? { backgroundColor: color.bg, color: color.text }
-																: undefined
-														}
-													>
-														{store.name}
-													</td>
-													{weekDayKeys.map((dayKey) => {
-														const count = staffAtStoreOnDay(store.id, dayKey);
-														return (
-															<td
-																key={dayKey}
-																className="border-r px-1 py-1.5 text-center text-[11px] font-bold"
-																style={
-																	color && !isOther && count > 0
-																		? { backgroundColor: color.bg, color: color.text }
-																		: undefined
-																}
-															>
-																{count > 0 ? (
-																	count
-																) : (
-																	<span className="text-muted-foreground/20">0</span>
-																)}
-															</td>
-														);
-													})}
-													{stores.map((s) => (
-														<td key={s.id} className="border-r" />
-													))}
-													<td className="border-r" />
-													<td />
-												</tr>
-											);
-										})}
-
-										{/* Spacer */}
-										<tr>
-											<td
-												colSpan={1 + 7 + stores.length + 2}
-												className="h-3 border-t border-border/20 bg-muted/5"
-											/>
-										</tr>
-
 										{/* HOURS PER WEEK sub-header */}
 										<tr className="bg-muted/10 border-b">
-											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground border-r">
+											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-muted-foreground border-r">
 												Hours per Week
 											</td>
 											{weekDayKeys.map((key) => (
@@ -1462,7 +1475,7 @@ export default function WeeklyPlanner() {
 												return (
 													<td key={store.id} className="px-1 py-1.5 text-center border-r">
 														<span
-															className="text-[9px] font-bold uppercase tracking-wide"
+															className="text-xs font-bold uppercase tracking-wide"
 															style={color ? { color: color.text } : undefined}
 														>
 															{store.name.length > 7 ? store.name.slice(0, 6) + "…" : store.name}
@@ -1471,14 +1484,14 @@ export default function WeeklyPlanner() {
 												);
 											})}
 											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-[9px] font-bold uppercase tracking-wide text-muted-foreground">
+											<td className="px-1 py-1.5 text-center text-xs font-bold uppercase tracking-wide text-muted-foreground">
 												Total
 											</td>
 										</tr>
 
 										{/* NEUHAUS row */}
 										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-[10px] font-semibold text-muted-foreground border-r">
+											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground border-r">
 												Neuhaus
 											</td>
 											{weekDayKeys.map((key) => (
@@ -1489,7 +1502,7 @@ export default function WeeklyPlanner() {
 												return (
 													<td
 														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-[11px]"
+														className="border-r px-1 py-1.5 text-center text-xs"
 													>
 														{h > 0 ? (
 															<span className="font-semibold">{fmt(h)}</span>
@@ -1500,7 +1513,7 @@ export default function WeeklyPlanner() {
 												);
 											})}
 											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-[11px] font-bold">
+											<td className="px-1 py-1.5 text-center text-xs font-bold">
 												{fmt(
 													weekShifts
 														.filter((s) => fixEmails.has(s.email))
@@ -1511,7 +1524,7 @@ export default function WeeklyPlanner() {
 
 										{/* INTERIM row */}
 										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-[10px] font-semibold text-muted-foreground border-r">
+											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground border-r">
 												Interim
 											</td>
 											{weekDayKeys.map((key) => (
@@ -1522,7 +1535,7 @@ export default function WeeklyPlanner() {
 												return (
 													<td
 														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-[11px]"
+														className="border-r px-1 py-1.5 text-center text-xs"
 													>
 														{h > 0 ? (
 															<span className="font-semibold">{fmt(h)}</span>
@@ -1533,7 +1546,7 @@ export default function WeeklyPlanner() {
 												);
 											})}
 											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-[11px] font-bold">
+											<td className="px-1 py-1.5 text-center text-xs font-bold">
 												{fmt(
 													weekShifts
 														.filter((s) => !fixEmails.has(s.email))
@@ -1544,7 +1557,7 @@ export default function WeeklyPlanner() {
 
 										{/* TOTAL WORKED row */}
 										<tr className="border-b bg-muted/10 font-semibold">
-											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-foreground border-r">
+											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-foreground border-r">
 												Total Worked
 											</td>
 											{weekDayKeys.map((key) => (
@@ -1555,7 +1568,7 @@ export default function WeeklyPlanner() {
 												return (
 													<td
 														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-[11px]"
+														className="border-r px-1 py-1.5 text-center text-xs"
 													>
 														{total > 0 ? (
 															<span className="font-bold">{fmt(total)}</span>
@@ -1566,7 +1579,7 @@ export default function WeeklyPlanner() {
 												);
 											})}
 											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-[11px] font-bold">
+											<td className="px-1 py-1.5 text-center text-xs font-bold">
 												{fmt(
 													weekShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0),
 												)}
@@ -1575,7 +1588,7 @@ export default function WeeklyPlanner() {
 
 										{/* ABSENT row */}
 										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400 border-r">
+											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 border-r">
 												Absent
 											</td>
 											{weekDayKeys.map((key) => (
@@ -1587,10 +1600,10 @@ export default function WeeklyPlanner() {
 												return (
 													<td
 														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-[11px]"
+														className="border-r px-1 py-1.5 text-center text-xs"
 													>
 														{isOther ? (
-															<span className="text-muted-foreground/40 text-[10px]">NA</span>
+															<span className="text-muted-foreground/40 text-xs">NA</span>
 														) : h > 0 ? (
 															<span className="font-semibold text-amber-600 dark:text-amber-400">
 																{fmt(h)}
@@ -1602,7 +1615,7 @@ export default function WeeklyPlanner() {
 												);
 											})}
 											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-[11px]">
+											<td className="px-1 py-1.5 text-center text-xs">
 												{(() => {
 													const total = weekShifts.reduce(
 														(sum, s) => sum + getShiftAbsenceHours(s),
@@ -1623,6 +1636,8 @@ export default function WeeklyPlanner() {
 							</tbody>
 						</table>
 					</div>
+				</div>
+				</div>
 				</div>
 			)}
 
@@ -1772,7 +1787,7 @@ export default function WeeklyPlanner() {
 								<Checkbox checked={hasBreak} onCheckedChange={(v) => setHasBreak(v === true)} />
 								<span className="text-sm">30 min break</span>
 								{shiftHours(shiftStart, shiftEnd) >= 6 && !hasBreak && (
-									<span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+									<span className="text-xs text-amber-600 dark:text-amber-400 font-medium">
 										(≥ 6h — break recommended)
 									</span>
 								)}
@@ -1958,7 +1973,7 @@ export default function WeeklyPlanner() {
 							<RefreshCw className="h-4 w-4 animate-spin text-primary shrink-0" />
 							<div className="min-w-0">
 								<p className="text-sm font-medium text-foreground animate-pulse">{aiStep}</p>
-								<p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+								<p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
 									{aiElapsed}s elapsed · usually around 30 seconds
 								</p>
 							</div>
