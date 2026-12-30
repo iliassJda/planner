@@ -1,55 +1,113 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import { Bell } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { format, parseISO } from "date-fns";
+import { Bell, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { getNotifications, markNotificationsRead, type Notification } from "@/action/supabase";
+import { getNotifications, markNotificationsRead } from "@/action/supabase";
 import { createClient } from "@/utils/supabase/client";
-import { timeAgo } from "@/help_functions";
+import { AVAILABILITY_STYLES, relativeWeekLabel, timeAgo } from "@/help_functions";
+import { openPlannerWeek } from "@/lib/open-planner-week";
+import type { AvailabilityChange, NotificationGroup } from "@/lib/notification-groups";
+import type { DayAvailability } from "@/types";
 
-const DAY_LABELS: Record<string, string> = {
-  monday: "Mon",
-  tuesday: "Tue",
-  wednesday: "Wed",
-  thursday: "Thu",
-  friday: "Fri",
-  saturday: "Sat",
-  sunday: "Sun",
-};
+const PLANNER = "/admin/maker";
 
-const AVAIL_LABELS: Record<string, string> = {
-  not_available: "Not available",
-  morning: "Morning",
-  afternoon: "Afternoon",
-  whole_day: "Whole day",
-};
+const availabilityLabel = (value: string) =>
+  AVAILABILITY_STYLES[value as DayAvailability]?.label.toLowerCase() ?? value;
 
-function formatChange(change: { field: string; from: string; to: string }) {
-  if (change.field === "hours") {
-    return `Hours: ${change.from}h → ${change.to}h`;
-  }
-  if (change.field === "comment") {
-    return `Comment updated`;
-  }
-  const day = DAY_LABELS[change.field] ?? change.field;
-  const from = AVAIL_LABELS[change.from] ?? change.from;
-  const to = AVAIL_LABELS[change.to] ?? change.to;
-  return `${day}: ${from} → ${to}`;
+function formatChange({ field, from, to }: AvailabilityChange) {
+  if (field === "hours") return `Hours: ${from}h → ${to}h`;
+  if (field === "comment") return to ? `Comment: “${to}”` : "Comment removed";
+  const day = field.charAt(0).toUpperCase() + field.slice(1, 3);
+  return `${day}: ${availabilityLabel(from)} → ${availabilityLabel(to)}`;
+}
+
+function Entry({ group, onOpen }: { group: NotificationGroup; onOpen: () => void }) {
+  const relative = relativeWeekLabel(group.week);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={cn(
+          "block w-full px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
+          !group.is_read && "bg-blue-50 dark:bg-blue-950/30",
+        )}
+      >
+        <span className="flex items-baseline justify-between gap-3">
+          <span className="truncate text-sm font-medium" title={group.email}>
+            {group.name}
+          </span>
+          <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(group.created_at)}</span>
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          Week {group.week.week_number}
+          {relative && ` · ${relative}`}
+        </span>
+        {group.conflicts.map(({ date, start, end }) => (
+          <span
+            key={date}
+            className="mt-1.5 flex gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400"
+          >
+            <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />
+            Planned {format(parseISO(date), "EEE d MMM")}, {start}–{end}: no longer possible
+          </span>
+        ))}
+        <span className="mt-1.5 block space-y-0.5">
+          {group.changes.map((change) => (
+            <span key={change.field} className="line-clamp-2 break-words text-xs">
+              {formatChange(change)}
+            </span>
+          ))}
+        </span>
+      </button>
+    </li>
+  );
 }
 
 export default function NotificationBell() {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [groups, setGroups] = useState<NotificationGroup[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [badge, setBadge] = useState(0);
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  const latestLoad = useRef(0);
   const supabaseRef = useRef(createClient());
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const refresh = useCallback(async () => {
+    const load = ++latestLoad.current;
+    try {
+      const loaded = await getNotifications();
+      // A slower, older request must not replace newer results.
+      if (load !== latestLoad.current) return;
+      const unread = loaded.filter((g) => !g.is_read);
+      setGroups(loaded);
+      setFailed(false);
+      setBadge(unread.length);
+      // What is on screen counts as read. It keeps its highlight until the list
+      // is loaded again, so the manager can still see what was new.
+      if (openRef.current && unread.length > 0) {
+        await markNotificationsRead(unread.flatMap((g) => g.ids));
+        setBadge(0);
+      }
+    } catch (e) {
+      console.error("Could not load notifications:", e);
+      if (load === latestLoad.current) setFailed(true);
+    }
+  }, []);
 
   useEffect(() => {
-    getNotifications()
-      .then(setNotifications)
-      .catch((e) => console.error("Could not load notifications:", e));
-  }, []);
+    const load = async () => {
+      await refresh();
+    };
+    load();
+  }, [refresh]);
 
   useEffect(() => {
     const supabase = supabaseRef.current;
@@ -66,98 +124,87 @@ export default function NotificationBell() {
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "notification_events" },
-        () => {
-          getNotifications()
-            .then(setNotifications)
-            .catch((e) => console.error("Could not refresh notifications:", e));
-        },
+        () => refresh(),
       )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [refresh]);
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
-
-  const handleOpen = async (isOpen: boolean) => {
+  const handleOpenChange = (isOpen: boolean) => {
+    openRef.current = isOpen;
     setOpen(isOpen);
-    if (isOpen && unreadCount > 0) {
-      const unreadIds = notifications.filter((n) => !n.is_read).map((n) => n.id);
-      await markNotificationsRead(unreadIds);
-      setNotifications((prev) =>
-        prev.map((n) => (unreadIds.includes(n.id) ? { ...n, is_read: true } : n)),
-      );
-    }
+    if (isOpen) refresh();
   };
 
+  const openWeek = (weekId: string) => {
+    handleOpenChange(false);
+    // Already planning: switch week in place, so unsaved shifts are kept.
+    if (pathname === PLANNER) openPlannerWeek(weekId);
+    else router.push(`${PLANNER}?week=${weekId}`);
+  };
+
+  const sections = [
+    { title: "New", items: groups?.filter((g) => !g.is_read) ?? [] },
+    { title: "Earlier", items: groups?.filter((g) => g.is_read) ?? [] },
+  ].filter((s) => s.items.length > 0);
+
   return (
-    <Popover open={open} onOpenChange={handleOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative"
+          aria-label={badge > 0 ? `Notifications, ${badge} new` : "Notifications"}
+        >
           <Bell className="h-4 w-4" />
-          {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-              {unreadCount > 9 ? "9+" : unreadCount}
+          {badge > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+              {badge > 9 ? "9+" : badge}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0">
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <h3 className="text-sm font-semibold">Notifications</h3>
-          {notifications.length > 0 && (
-            <span className="text-xs text-muted-foreground">
-              {unreadCount > 0 ? `${unreadCount} new` : "All read"}
-            </span>
-          )}
+      <PopoverContent align="end" collisionPadding={8} className="w-96 max-w-[calc(100vw-1rem)] p-0">
+        <div className="border-b px-4 py-3">
+          <h3 className="text-sm font-semibold">Availability changes</h3>
+          <p className="text-xs text-muted-foreground">For this week and later. Click one to plan.</p>
         </div>
-        <ScrollArea className="max-h-80">
-          {notifications.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-center">
-              <Bell className="h-8 w-8 text-muted-foreground/30 mb-2" />
-              <p className="text-sm text-muted-foreground">No notifications yet</p>
-            </div>
-          ) : (
-            <div className="divide-y">
-              {notifications.map((n) => {
-                const name = n.email.split("@")[0].replace(/\./g, " ");
-                return (
-                  <div
-                    key={n.id}
-                    className={cn(
-                      "px-4 py-3 transition-colors",
-                      !n.is_read && "bg-blue-50/50 dark:bg-blue-950/20",
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium leading-tight">
-                          <span className="capitalize">{name}</span>
-                          <span className="text-muted-foreground font-normal">
-                            {" "}
-                            updated week {n.week_number}
-                          </span>
-                        </p>
-                        <div className="mt-1.5 space-y-0.5">
-                          {n.changes.map((change, i) => (
-                            <p key={i} className="text-[11px] text-muted-foreground leading-tight">
-                              {formatChange(change)}
-                            </p>
-                          ))}
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0 mt-0.5">
-                        {timeAgo(n.created_at)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+        <div className="max-h-[min(28rem,70vh)] overflow-y-auto overscroll-contain">
+          {failed && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+              Couldn&apos;t load the changes.
+              <Button variant="outline" size="sm" onClick={refresh}>
+                Try again
+              </Button>
             </div>
           )}
-        </ScrollArea>
+          {groups === null && !failed && (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">Loading…</p>
+          )}
+          {groups?.length === 0 && !failed && (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+              No student changed their availability after sending it.
+            </p>
+          )}
+          {sections.map(({ title, items }) => (
+            <section key={title} aria-label={title}>
+              <h4 className="border-b bg-muted px-4 py-1.5 text-xs font-medium">{title}</h4>
+              <ul className="divide-y border-b last:border-b-0">
+                {items.map((group) => (
+                  <Entry
+                    key={group.ids[0]}
+                    group={group}
+                    onOpen={() => openWeek(group.week.id)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
       </PopoverContent>
     </Popover>
   );

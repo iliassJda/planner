@@ -98,6 +98,7 @@ import {
 import { DEFAULT_SHIFT_SLOTS } from "@/lib/shift-slots";
 import ShiftSlotsDialog from "@/components/shift-slots-dialog";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import { onOpenPlannerWeek } from "@/lib/open-planner-week";
 
 const QUICK_FILL_TOAST = "quick-fill";
 
@@ -302,6 +303,23 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 		};
 		fetchData();
 	}, [user, initialWeekId]);
+
+	// A notification was clicked while planning: show its week, with the changed
+	// availability, and leave the shifts on screen (saved or not) alone.
+	useEffect(
+		() =>
+			onOpenPlannerWeek(async (weekId) => {
+				if (!weeks.some((w) => w.id === weekId)) return;
+				setCurrentWeekId(weekId);
+				try {
+					setAvailabilityData(await getAllAvailability());
+				} catch (error) {
+					console.error("Error refreshing availability:", error);
+					toast.error("Couldn't load the changed availability. Reload the page to see it.");
+				}
+			}),
+		[weeks],
+	);
 
 	// ── Derived week data ──────────────────────────────────────────────────────
 
