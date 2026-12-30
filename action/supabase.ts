@@ -22,6 +22,7 @@ import {
   type NotificationRow,
 } from "@/lib/notification-groups";
 import { notifyTemplateApplied, notifyWeekOpened } from "@/lib/notify";
+import { hideAbsenceReasons } from "@/lib/planning-view";
 import {
   DEFAULT_SHIFT_SLOTS,
   SHIFT_SLOTS,
@@ -1159,7 +1160,7 @@ async function saveTimetable(
 async function getPlanningPageData(weekKey?: string) {
   // Team names, photos and every shift: approved staff only. The pages that
   // call this check too, but the function must not rely on its callers.
-  await requireUser();
+  const viewer = await requireUser();
 
   const { getWeekStartDate, findWeekByKey, pickDefaultWeek } = await import("@/help_functions");
   const { addDays, format } = await import("date-fns");
@@ -1194,7 +1195,7 @@ async function getPlanningPageData(weekKey?: string) {
     .in("shift_date", weekDates);
 
   if (shiftsError) throw new Error(shiftsError.message);
-  const shifts: Shift[] = (shiftsData ?? []) as Shift[];
+  const shifts = hideAbsenceReasons((shiftsData ?? []) as Shift[], viewer);
 
   // 5. Fetch users that appear in those shifts
   const emails = [...new Set(shifts.map((s) => s.email))];
