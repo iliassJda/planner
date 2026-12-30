@@ -2,17 +2,21 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getMyAccessibleWeekIds, getPlanningPageData } from "@/action/supabase";
 import { getCurrentUser } from "@/lib/auth-guards";
-import { format, addDays } from "date-fns";
-import { fr } from "date-fns/locale";
+import { format, addDays, parseISO } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
 import {
+  getWeekDateRangeWithYear,
   getWeekStartDate,
   getShiftWorkedHours,
   getShiftAbsenceHours,
+  isOtherStore,
+  relativeWeekLabel,
   weeksFromNow,
 } from "@/help_functions";
+import { shiftsAlongside } from "@/lib/planning-view";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, LayoutDashboard, Home } from "lucide-react";
-import type { Shift, Store } from "@/types";
+import { ChevronLeft, ChevronRight, Home } from "lucide-react";
+import type { Shift, Store, User, Week } from "@/types";
 import { cn } from "@/lib/utils";
 import IcalSubscribeButton from "@/components/ical-subscribe-button";
 import ClosedWeekNote from "@/components/closed-week-note";
@@ -41,9 +45,9 @@ function fmt(h: number) {
 }
 
 const ABSENCE_LABEL: Record<string, string> = {
-  sick: "Malade",
-  vacation: "Vacances",
-  recup: "Récup",
+  sick: "Sick",
+  vacation: "Vacation",
+  recup: "Recup",
 };
 
 const ABSENCE_STYLE: Record<string, string> = {
@@ -53,6 +57,41 @@ const ABSENCE_STYLE: Record<string, string> = {
 };
 
 const STORE_GROUP_ORDER = ["beurre", "grand", "mad", "atelier", "galerie"];
+
+/** The reason is only there for the person themself and for managers. */
+function AbsenceBadge({ shift }: { shift: Shift }) {
+  if (!shift.absence_type) {
+    return shift.store_id == null ? <span className="text-muted-foreground">Absent</span> : null;
+  }
+  const hours = getShiftAbsenceHours(shift);
+  return (
+    <span
+      className={cn(
+        "inline-block rounded px-1.5 py-0.5 text-xs font-semibold",
+        ABSENCE_STYLE[shift.absence_type],
+      )}
+    >
+      {ABSENCE_LABEL[shift.absence_type]}
+      {hours > 0 && ` ${fmt(hours)}`}
+    </span>
+  );
+}
+
+function WeekLink({ week, direction }: { week: Week | null; direction: "previous" | "next" }) {
+  const Icon = direction === "previous" ? ChevronLeft : ChevronRight;
+  const style = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border";
+  // Keeps the title centred when there is no week on this side.
+  if (!week) return <span aria-hidden className={cn(style, "invisible")} />;
+  return (
+    <Link
+      href={`/planning/${week.id}`}
+      aria-label={`Week ${week.week_number}, ${direction} week`}
+      className={cn(style, "bg-background transition-colors hover:bg-muted")}
+    >
+      <Icon className="h-5 w-5" />
+    </Link>
+  );
+}
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -64,7 +103,8 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
   // Signing in with any Google account creates an unapproved user, so a
   // session alone is not enough: only approved staff may see the team's week.
   // The dashboard shows unapproved users the access-restricted screen.
-  if (!(await getCurrentUser())) redirect("/dashboard");
+  const viewer = await getCurrentUser();
+  if (!viewer) redirect("/dashboard");
 
   // The segment is a week id ("2026-26"); older shared links use the label.
   const data = await getPlanningPageData(decodeURIComponent(weekLabel));
@@ -73,324 +113,270 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
 
   const { week, weekDates, shifts, users, stores, prevWeek, nextWeek } = data;
 
-  const weekDays = Array.from({ length: 7 }, (_, i) =>
-    addDays(getWeekStartDate(week.week_number, week.year), i),
-  );
+  const weekStart = getWeekStartDate(week.week_number, week.year);
+  const days = weekDates.map((dateKey, i) => ({ dateKey, date: addDays(weekStart, i) }));
+  const today = formatInTimeZone(new Date(), "Europe/Brussels", "yyyy-MM-dd");
+  const relativeLabel = relativeWeekLabel(week);
 
-  const otherStore = stores.find((s) => s.name.toLowerCase().includes("other")) ?? null;
+  const storeOf = (shift: Shift) => stores.find((s) => s.id === shift.store_id);
+  const storeNameOf = (shift: Shift) => {
+    const store = storeOf(shift);
+    return (store && isOtherStore(store) && shift.custom_store_name) || store?.name;
+  };
+  const nameOf = (user: User) => user.nickname || user.first_name;
 
   const storeGroupPriority = (storeId: number | null | undefined): number => {
-    if (!storeId) return STORE_GROUP_ORDER.length;
-    const store = stores.find((s) => s.id === storeId);
-    if (!store) return STORE_GROUP_ORDER.length;
-    const name = store.name.toLowerCase();
-    const idx = STORE_GROUP_ORDER.findIndex((kw) => name.includes(kw));
+    const name = stores.find((s) => s.id === storeId)?.name.toLowerCase();
+    const idx = name ? STORE_GROUP_ORDER.findIndex((kw) => name.includes(kw)) : -1;
     return idx === -1 ? STORE_GROUP_ORDER.length : idx;
   };
 
-  const fixUsers = users
-    .filter((u) => u.role === "fix")
+  // The signed-in person has their own block at the top, so not here again.
+  const team = users
+    .filter((u) => u.email !== viewer.email)
     .sort((a, b) => {
-      const pa = storeGroupPriority(a.store_id);
-      const pb = storeGroupPriority(b.store_id);
-      if (pa !== pb) return pa - pb;
-      return (a.nickname || a.first_name).localeCompare(b.nickname || b.first_name);
+      if ((a.role === "fix") !== (b.role === "fix")) return a.role === "fix" ? -1 : 1;
+      const byStore =
+        a.role === "fix" ? storeGroupPriority(a.store_id) - storeGroupPriority(b.store_id) : 0;
+      return byStore || nameOf(a).localeCompare(nameOf(b));
     });
 
-  const studentUsers = users
-    .filter((u) => u.role !== "fix")
-    .sort((a, b) => (a.nickname || a.first_name).localeCompare(b.nickname || b.first_name));
-
-  const allSorted = [...fixUsers, ...studentUsers];
-  const currentUserEmail = session.user?.email;
-  const currentUserIdx = allSorted.findIndex((u) => u.email === currentUserEmail);
-  const sortedUsers =
-    currentUserIdx > 0
-      ? [allSorted[currentUserIdx], ...allSorted.filter((_, i) => i !== currentUserIdx)]
-      : allSorted;
+  const ownShifts = shifts
+    .filter((s) => s.email === viewer.email)
+    .sort((a, b) => a.shift_date.localeCompare(b.shift_date));
+  const ownHours = ownShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
+  // Managers look something up here; "you have no shifts" would only be noise.
+  const showOwnBlock = ownShifts.length > 0 || (shifts.length > 0 && viewer.role !== "admin");
 
   // Only for people who still have to work this week and can't change it in the
   // app: it may have been reopened for them alone.
   const showClosedNote =
     !week.is_active &&
     weeksFromNow(week) >= 0 &&
-    shifts.some((s) => s.email === currentUserEmail && s.store_id != null) &&
+    ownShifts.some((s) => s.store_id != null) &&
     !(await getMyAccessibleWeekIds()).includes(week.id);
-
-  function shiftFor(email: string, dateKey: string): Shift | undefined {
-    return shifts.find((s) => s.email === email && s.shift_date === dateKey);
-  }
 
   return (
     <div className="min-h-screen bg-background">
       {/* Header */}
-      <header className="border-b bg-card px-4 py-4 sm:px-6">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
-          <div>
+      <header className="border-b bg-card px-4 pb-4 pt-2 sm:px-6">
+        <div className="mx-auto max-w-5xl space-y-2">
+          <div className="flex items-center justify-between gap-4">
             <Link
               href="/dashboard"
-              className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-widest text-muted-foreground hover:text-foreground transition-colors"
+              className="-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              <Home className="h-3 w-3" />
-              Neuhaus · Planning
+              <Home className="h-4 w-4" />
+              Dashboard
             </Link>
-            <h1 className="text-xl font-bold tracking-tight mt-0.5">{week.week_label}</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {format(weekDays[0], "d MMM", { locale: fr })} –{" "}
-              {format(weekDays[6], "d MMM yyyy", { locale: fr })}
-            </p>
+            <IcalSubscribeButton email={viewer.email} />
           </div>
-
-          {/* Week navigation */}
-          <div className="flex items-center gap-2 shrink-0">
-            {currentUserEmail && <IcalSubscribeButton email={currentUserEmail} />}
-            <Link
-              href={prevWeek ? `/planning/${prevWeek.id}` : "#"}
-              aria-disabled={!prevWeek}
-              className={cn(
-                "inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border bg-background transition-colors",
-                prevWeek ? "hover:bg-muted" : "opacity-30 pointer-events-none",
-              )}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">{prevWeek?.week_label ?? "—"}</span>
-            </Link>
-
-            <Link
-              href={nextWeek ? `/planning/${nextWeek.id}` : "#"}
-              aria-disabled={!nextWeek}
-              className={cn(
-                "inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border bg-background transition-colors",
-                nextWeek ? "hover:bg-muted" : "opacity-30 pointer-events-none",
-              )}
-            >
-              <span className="hidden sm:inline">{nextWeek?.week_label ?? "—"}</span>
-              <ChevronRight className="h-4 w-4" />
-            </Link>
+          <div className="flex items-center justify-between gap-3">
+            <WeekLink week={prevWeek} direction="previous" />
+            <div className="min-w-0 text-center">
+              <h1 className="text-xl font-bold tracking-tight">Week {week.week_number}</h1>
+              <p className="text-sm text-muted-foreground">
+                {relativeLabel && `${relativeLabel} · `}
+                {getWeekDateRangeWithYear(week.week_number, week.year)}
+              </p>
+            </div>
+            <WeekLink week={nextWeek} direction="next" />
           </div>
         </div>
       </header>
 
-      {/* Schedule */}
-      <main className="max-w-5xl mx-auto px-4 py-6 sm:px-6 space-y-3">
-        {showClosedNote && <ClosedWeekNote week={week} />}
-        {sortedUsers.length === 0 ? (
-          <p className="text-center text-muted-foreground py-16 text-sm">
-            No schedule available for this week yet.
+      <main className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6">
+        {shifts.length === 0 && (
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            No schedule for this week{weeksFromNow(week) >= 0 && " yet"}.
           </p>
-        ) : (
-          sortedUsers.map((user) => {
-            const displayName = user.nickname || user.first_name;
-            const userShifts = shifts.filter(
-              (s) => s.email === user.email && weekDates.includes(s.shift_date),
-            );
-            const totalHours = userShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
+        )}
 
-            return (
-              <div
-                key={user.email}
-                className={cn(
-                  "rounded-xl border bg-card shadow-sm overflow-hidden",
-                  user.role === "fix" && "border-l-4 border-l-purple-400",
-                )}
-              >
-                {/* Employee header */}
-                <div className="flex items-center justify-between px-4 py-2.5 border-b bg-muted/20">
-                  <div className="flex items-center gap-2">
-                    {user.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={user.image}
-                        alt={displayName}
-                        className="h-7 w-7 rounded-full object-cover border"
-                      />
-                    ) : (
-                      <div className="h-7 w-7 rounded-full bg-primary/10 border flex items-center justify-center text-[10px] font-bold text-primary">
-                        {displayName.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
-                    <span className="font-semibold text-sm">{displayName}</span>
-                  </div>
-                  {totalHours > 0 && (
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {fmt(totalHours)} this week
-                    </span>
-                  )}
-                </div>
-
-                {/* Phones: one row per day that has something.
-                    The seven-column grid below gives each cell ~43px, which
-                    clipped every store name ("Galerie de la Reine" needs 79px),
-                    and the store is half the point of this view. Empty days
-                    carry no information here, so dropping them buys the width
-                    to show the name in full. */}
-                <div className="flex flex-col divide-y sm:hidden">
-                  {weekDays.every((_, i) => !shiftFor(user.email, weekDates[i])) && (
-                    <p className="px-3 py-3 text-center text-xs text-muted-foreground">
-                      No shifts this week
-                    </p>
-                  )}
-                  {weekDays.map((day, i) => {
-                    const dateKey = weekDates[i];
-                    const shift = shiftFor(user.email, dateKey);
-                    if (!shift) return null;
-
-                    const store = shift.store_id
-                      ? stores.find((s) => s.id === shift.store_id)
-                      : undefined;
-                    const colour = storeColour(store);
-                    const storeName =
-                      otherStore && shift.store_id === otherStore.id
-                        ? shift.custom_store_name || store?.name
-                        : store?.name;
-
-                    return (
+        {showOwnBlock && (
+          <section className="space-y-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-lg font-semibold">Your shifts</h2>
+              {ownHours > 0 && (
+                <span className="text-sm text-muted-foreground">{fmt(ownHours)} this week</span>
+              )}
+            </div>
+            {ownShifts.length === 0 ? (
+              <p className="rounded-xl border bg-card px-4 py-4 text-sm">
+                {weeksFromNow(week) > 0
+                  ? "You have no shifts planned for this week yet."
+                  : "You have no shifts this week."}
+              </p>
+            ) : (
+              <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+                {ownShifts.map((shift) => {
+                  const colour = storeColour(storeOf(shift));
+                  const alongside = shiftsAlongside(shift, shifts).flatMap(
+                    (s) => users.find((u) => u.email === s.email) ?? [],
+                  );
+                  const date = parseISO(shift.shift_date);
+                  return (
+                    <li key={shift.id} className="flex">
                       <div
-                        key={dateKey}
-                        className="flex items-center gap-3 px-3 py-2"
+                        aria-hidden
+                        className="w-1.5 shrink-0 bg-muted"
                         style={
                           colour && shift.store_id != null
                             ? { backgroundColor: colour.bg }
                             : undefined
                         }
-                      >
-                        <div className="w-11 shrink-0">
-                          <p className="text-[10px] font-semibold uppercase text-muted-foreground">
-                            {format(day, "EEE", { locale: fr })}
-                          </p>
-                          <p className="text-[10px] font-medium text-muted-foreground">
-                            {format(day, "d")}
-                          </p>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          {shift.store_id != null && (
-                            <>
-                              <p
-                                className="font-mono text-xs font-bold leading-tight"
-                                style={colour ? { color: colour.text } : undefined}
-                              >
-                                {shift.start_time} – {shift.end_time}
-                              </p>
-                              {storeName && (
-                                <p
-                                  className="text-[11px] font-medium leading-tight"
-                                  style={
-                                    colour ? { color: colour.text } : { color: "#64748b" }
-                                  }
-                                >
-                                  {storeName}
-                                </p>
-                              )}
-                            </>
-                          )}
-                          {shift.absence_type && (
-                            <span
-                              className={cn(
-                                "mt-0.5 inline-block rounded px-1 py-0.5 text-[9px] font-bold uppercase",
-                                ABSENCE_STYLE[shift.absence_type],
-                              )}
-                            >
-                              {ABSENCE_LABEL[shift.absence_type]}
-                              {getShiftAbsenceHours(shift) > 0 &&
-                                ` ${fmt(getShiftAbsenceHours(shift))}`}
+                      />
+                      <div className="flex min-w-0 flex-1 gap-3 px-3 py-3 sm:px-4">
+                        <div className="w-16 shrink-0">
+                          <p className="font-semibold">{format(date, "EEE")}</p>
+                          <p className="text-sm text-muted-foreground">{format(date, "d MMM")}</p>
+                          {shift.shift_date === today && (
+                            <span className="mt-1 inline-block rounded bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
+                              Today
                             </span>
                           )}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Days grid — sm and up, unchanged */}
-                <div className="hidden grid-cols-7 divide-x text-center text-[11px] sm:grid">
-                  {weekDays.map((day, i) => {
-                    const dateKey = weekDates[i];
-                    const shift = shiftFor(user.email, dateKey);
-                    const store = shift?.store_id
-                      ? stores.find((s) => s.id === shift.store_id)
-                      : undefined;
-                    const colour = storeColour(store);
-                    const storeName =
-                      otherStore && shift?.store_id === otherStore.id
-                        ? shift.custom_store_name || store?.name
-                        : store?.name;
-
-                    return (
-                      <div key={dateKey} className="flex flex-col min-h-[72px]">
-                        {/* Day label */}
-                        <div className="py-1 bg-muted/10 border-b">
-                          <p className="font-semibold text-[10px] text-muted-foreground uppercase">
-                            {format(day, "EEE", { locale: fr })}
-                          </p>
-                          <p className="font-medium text-[10px] text-muted-foreground">
-                            {format(day, "d")}
-                          </p>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          {shift.store_id != null && (
+                            <>
+                              <p className="text-lg font-bold leading-6 tabular-nums">
+                                {shift.start_time} – {shift.end_time}
+                              </p>
+                              <p className="font-medium">{storeNameOf(shift)}</p>
+                              <p className="text-sm text-muted-foreground">
+                                {alongside.length > 0
+                                  ? `With ${alongside.map(nameOf).sort().join(", ")}`
+                                  : "Nobody else planned at the same time"}
+                              </p>
+                            </>
+                          )}
+                          <AbsenceBadge shift={shift} />
                         </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {showClosedNote && <ClosedWeekNote week={week} />}
+          </section>
+        )}
 
-                        {/* Shift or absence or empty */}
+        {team.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold">Team</h2>
+            {team.map((user) => {
+              const userShifts = shifts.filter((s) => s.email === user.email);
+              const totalHours = userShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
+              const shiftOn = (dateKey: string) =>
+                userShifts.find((s) => s.shift_date === dateKey);
+
+              return (
+                <div
+                  key={user.email}
+                  className={cn(
+                    "overflow-hidden rounded-xl border bg-card shadow-sm",
+                    user.role === "fix" && "border-l-4 border-l-purple-400",
+                  )}
+                >
+                  <div className="flex items-center justify-between border-b bg-muted/20 px-3 py-2 sm:px-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {user.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={user.image}
+                          alt=""
+                          className="h-7 w-7 rounded-full border object-cover"
+                        />
+                      ) : (
                         <div
-                          className="flex-1 flex flex-col items-center justify-center gap-0.5 px-0.5 py-1.5"
+                          aria-hidden
+                          className="flex h-7 w-7 items-center justify-center rounded-full border bg-primary/10 text-[10px] font-bold text-primary"
+                        >
+                          {nameOf(user).slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <h3 className="truncate text-sm font-semibold">{nameOf(user)}</h3>
+                    </div>
+                    {totalHours > 0 && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {fmt(totalHours)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Phones: one line per day that has something. The grid below
+                      would leave ~43px per day, too narrow for a store name. */}
+                  <div className="divide-y sm:hidden">
+                    {days.map(({ dateKey, date }) => {
+                      const shift = shiftOn(dateKey);
+                      if (!shift) return null;
+                      const colour = shift.store_id != null ? storeColour(storeOf(shift)) : null;
+                      return (
+                        <div
+                          key={dateKey}
+                          className="flex flex-wrap items-center gap-x-3 px-3 py-2 text-[13px]"
                           style={
-                            colour && shift && shift.store_id != null
-                              ? { backgroundColor: colour.bg }
-                              : undefined
+                            colour ? { backgroundColor: colour.bg, color: colour.text } : undefined
                           }
                         >
-                          {shift ? (
+                          <span className="w-12 shrink-0 font-medium">{format(date, "EEE d")}</span>
+                          {shift.store_id != null && (
                             <>
-                              {shift.store_id != null && (
-                                <>
-                                  <span
-                                    className="font-mono font-bold text-[10px] leading-none"
-                                    style={colour ? { color: colour.text } : undefined}
-                                  >
-                                    {shift.start_time}
-                                  </span>
-                                  <span
-                                    className="font-mono font-bold text-[10px] leading-none"
-                                    style={colour ? { color: colour.text } : undefined}
-                                  >
-                                    {shift.end_time}
-                                  </span>
-                                  {storeName && (
-                                    <span
-                                      className="text-[8px] leading-none font-medium mt-0.5 truncate max-w-full px-0.5"
-                                      style={colour ? { color: colour.text } : { color: "#64748b" }}
-                                    >
-                                      {storeName}
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                              {shift.absence_type && (
-                                <span
-                                  className={cn(
-                                    "text-[9px] font-bold uppercase px-1 py-0.5 rounded",
-                                    shift.store_id != null && "mt-0.5",
-                                    ABSENCE_STYLE[shift.absence_type],
-                                  )}
-                                >
-                                  {ABSENCE_LABEL[shift.absence_type]}
-                                  {getShiftAbsenceHours(shift) > 0 &&
-                                    ` ${fmt(getShiftAbsenceHours(shift))}`}
-                                </span>
-                              )}
+                              <span className="shrink-0 font-bold tabular-nums">
+                                {shift.start_time} – {shift.end_time}
+                              </span>
+                              <span className="min-w-0 truncate">{storeNameOf(shift)}</span>
                             </>
-                          ) : (
-                            <span className="text-muted-foreground/30 text-[10px]">—</span>
                           )}
+                          <AbsenceBadge shift={shift} />
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+
+                  <div className="hidden grid-cols-7 divide-x text-center sm:grid">
+                    {days.map(({ dateKey, date }) => {
+                      const shift = shiftOn(dateKey);
+                      const colour =
+                        shift?.store_id != null ? storeColour(storeOf(shift)) : null;
+                      return (
+                        <div key={dateKey} className="flex min-h-[76px] min-w-0 flex-col">
+                          <p className="border-b bg-muted/10 py-1 text-xs font-medium text-muted-foreground">
+                            {format(date, "EEE d")}
+                          </p>
+                          <div
+                            className="flex flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs"
+                            style={
+                              colour
+                                ? { backgroundColor: colour.bg, color: colour.text }
+                                : undefined
+                            }
+                          >
+                            {!shift && <span className="text-muted-foreground/40">—</span>}
+                            {shift?.store_id != null && (
+                              <>
+                                <span className="font-bold tabular-nums">
+                                  {shift.start_time} – {shift.end_time}
+                                </span>
+                                <span className="text-[11px] leading-tight">
+                                  {storeNameOf(shift)}
+                                </span>
+                              </>
+                            )}
+                            {shift && <AbsenceBadge shift={shift} />}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </section>
         )}
       </main>
 
-      <footer className="border-t mt-8 py-4 text-center text-xs text-muted-foreground">
+      <footer className="mt-8 border-t py-4 text-center text-xs text-muted-foreground">
         Neuhaus Planner · Read-only view
       </footer>
     </div>

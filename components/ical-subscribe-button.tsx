@@ -48,10 +48,10 @@ export default function IcalSubscribeButton({ email }: { email: string }) {
 				<Button
 					variant="outline"
 					size="sm"
-					className="inline-flex items-center gap-1.5 text-sm font-medium"
+					className="min-h-11 gap-1.5 text-sm font-medium sm:min-h-0"
 				>
 					<CalendarPlus className="h-4 w-4" />
-					<span className="hidden sm:inline">Subscribe</span>
+					Add to calendar
 				</Button>
 			</DialogTrigger>
 			<DialogContent>
