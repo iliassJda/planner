@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import {
 	AVAILABILITY_STYLES,
 	getInitials,
-	getWeekDateRange,
+	getWeekDateRangeWithYear,
 	relativeWeekLabel,
 } from "@/help_functions";
 import { adminOverwriteDayAvailability } from "@/action/supabase";
@@ -126,7 +126,7 @@ export default function WeeklyAvailabilityCard({
 							)}
 						</h2>
 						<p className="text-sm text-muted-foreground">
-							{getWeekDateRange(shownWeek.week_number, shownWeek.year)}, {shownWeek.year}
+							{getWeekDateRangeWithYear(shownWeek.week_number, shownWeek.year)}
 						</p>
 						{relative !== "Next week" && (
 							<Button variant="link" size="sm" className="h-auto p-0" onClick={onNextWeek}>

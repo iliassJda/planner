@@ -10,7 +10,7 @@ import { getAllAvailability, getAllUsers, getAllWeeks } from "@/action/supabase"
 import type { Availability, User, Week } from "@/types";
 import UserSkeleton from "@/components/user-skeleton";
 import WeeklyAvailabilityCard, { type StudentReply } from "@/components/weekly-availability-card";
-import { getWeekDateRange, isoWeekId } from "@/help_functions";
+import { getWeekDateRangeWithYear, isoWeekId } from "@/help_functions";
 import { availabilityTable, toCsv, toPrintHtml } from "@/lib/availability-report";
 
 const nameOf = (user: User) => user.nickname || user.first_name;
@@ -109,7 +109,7 @@ export default function DataPage() {
       return;
     }
     const [year, number] = weekId.split("-").map(Number);
-    const title = `Availability week ${number} (${getWeekDateRange(number, year)}, ${year})`;
+    const title = `Availability week ${number} (${getWeekDateRangeWithYear(number, year)})`;
     printWindow.document.write(toPrintHtml(title, buildTable()));
     printWindow.document.close();
     printWindow.onafterprint = () => printWindow.close();

@@ -39,6 +39,14 @@ function getWeekDateRange(weekNumber: number, year: number) {
   return `${format(startDate)} - ${format(endDate)}`;
 }
 
+/** "Jan 4 - Jan 10, 2027", with both years when a week runs over New Year. */
+function getWeekDateRangeWithYear(weekNumber: number, year: number) {
+  const startYear = getWeekStartDate(weekNumber, year).getFullYear();
+  const endYear = addDays(getWeekStartDate(weekNumber, year), 6).getFullYear();
+  const [start, end] = getWeekDateRange(weekNumber, year).split(" - ");
+  return `${start}${startYear !== endYear ? `, ${startYear}` : ""} - ${end}, ${endYear}`;
+}
+
 const AVAILABILITY_STYLES: Record<
   DayAvailability,
   { label: string; short: string; icon: typeof Sun; color: string; dot: string }
@@ -379,6 +387,7 @@ export {
   timeAgo,
   convertToCSV,
   getWeekDateRange,
+  getWeekDateRangeWithYear,
   AVAILABILITY_STYLES,
   DAY_KEYS,
   hasAnyAvailability,
