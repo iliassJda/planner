@@ -35,17 +35,25 @@ import {
 //   return { roleData, roleError };
 // }
 
-async function exportAvailability() {
-  await requireAdmin();
-
-  const { data, error } = await supabaseAdmin.from("Availability").select("*");
-
-  if (error) {
-    console.error("Error fetching availability:", error);
-    return [];
+/**
+ * Reads every row of a table that keeps growing. A single request is silently cut
+ * off at 1000 rows, which would make replies and shifts vanish from the planner.
+ * `page` must order by a unique key so the pages line up.
+ */
+async function fetchAllRows<T>(
+  page: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const pageSize = 1000;
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await page(rows.length, rows.length + pageSize - 1);
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as T[]));
+    if (!data || data.length < pageSize) return rows;
   }
-
-  return data as Availability[];
 }
 
 async function deactivateWeek(weekId: string) {
@@ -516,11 +524,9 @@ async function insertShift(shifts: Record<string, Record<string, ShiftAssignment
 async function getAllShifts() {
   await requireAdmin();
 
-  const { data, error } = await supabaseAdmin.from("shifts").select("*");
-
-  if (error) throw new Error(error.message);
-
-  return data as Shift[];
+  return fetchAllRows<Shift>((from, to) =>
+    supabaseAdmin.from("shifts").select("*").order("id").range(from, to),
+  );
 }
 
 async function clearShifts(shifts: Shift[]) {
@@ -808,7 +814,10 @@ async function deleteWeek(weekId: string) {
 }
 
 async function updateUserPermissions(email: string, role: RoleName) {
-  await requireAdmin();
+  const admin = await requireAdmin();
+  if (role !== "admin" && email === admin.email) {
+    throw new Error("You can't remove your own admin role.");
+  }
 
   // console.log("This is the current role: ", role);
 
@@ -834,7 +843,8 @@ async function updateUserPermissions(email: string, role: RoleName) {
 }
 
 async function updateUserStatus(email: string, allowed: boolean) {
-  await requireAdmin();
+  const admin = await requireAdmin();
+  if (!allowed && email === admin.email) throw new Error("You can't remove your own access.");
 
   const { data: userData } = await supabaseAdmin.from("User").select("allowed").eq("email", email);
 
@@ -918,17 +928,14 @@ async function assignUserStore(email: string, storeId: number | null) {
 async function getAllAvailability() {
   await requireAdmin();
 
-  const { data, error } = await supabaseAdmin
-    .from("Availability")
-    .select("*")
-    .order("week_number", { ascending: true });
-
-  if (error) {
-    console.error("Error fetching all availability:", error);
-    return [];
-  }
-
-  return data as Availability[];
+  return fetchAllRows<Availability>((from, to) =>
+    supabaseAdmin
+      .from("Availability")
+      .select("*")
+      .order("week_id")
+      .order("email")
+      .range(from, to),
+  );
 }
 
 /**
@@ -952,61 +959,6 @@ async function getRepliesByWeek(weekIds: string[]): Promise<Record<string, strin
     (map[row.week_id as string] ??= []).push(row.email as string);
   }
   return map;
-}
-
-async function getComments() {
-  await requireAdmin();
-
-  const { data, error } = await supabaseAdmin
-    .from("Availability")
-    .select("email, week_id, comment");
-
-  if (error) {
-    console.error("Error fetching comments:", error);
-    return [];
-  }
-
-  return data as { email: string; week_id: string; comment: string }[];
-}
-
-async function getCsvAvailabilities(availabilityData: Availability[]) {
-  await requireAdmin();
-
-  const headers = [
-    "Email",
-    "Week ID",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-    "Week Number",
-    "Hours Desired",
-    "Comment",
-  ];
-
-  const csvContent = [
-    headers.join(","),
-    ...availabilityData.map((row) =>
-      [
-        row.email,
-        row.week_id,
-        row.monday,
-        row.tuesday,
-        row.wednesday,
-        row.thursday,
-        row.friday,
-        row.saturday,
-        row.sunday,
-        row.week_number,
-        row.hours,
-        row.comment,
-      ].join(","),
-    ),
-  ].join("\n");
-  return csvContent;
 }
 
 async function createEmployee(name: string) {
@@ -1095,8 +1047,8 @@ async function getTimetable(email: string) {
     .order("day_of_week");
 
   if (error) {
-    console.error("Error fetching timetable:", error);
-    return [];
+    // Throw: an empty timetable would be saved back over the real one.
+    throw new Error(error.message);
   }
   return data;
 }
@@ -1421,11 +1373,8 @@ export {
   updateUserStatus,
   getAllAvailability,
   getRepliesByWeek,
-  exportAvailability,
-  getComments,
   deactivateWeek,
   activateWeek,
-  getCsvAvailabilities,
   getAllStoresFromRegion,
   insertShift,
   getAllShifts,
