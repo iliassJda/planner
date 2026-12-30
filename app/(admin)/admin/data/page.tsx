@@ -1,413 +1,169 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { startOfWeek, format, getISOWeek, getISOWeekYear } from "date-fns";
-import { Card, CardContent } from "@/components/ui/card";
+import { addWeeks, startOfWeek } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Calendar, Users, Sun, Sunset, Clock, X, RefreshCw, Download, Printer } from "lucide-react";
+import { Download, Printer, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import {
-  exportAvailability,
-  getAllAvailability,
-  getAllUsers,
-  getAllWeeks,
-  getComments,
-  getCsvAvailabilities,
-} from "@/action/supabase";
+import { getAllAvailability, getAllUsers, getAllWeeks } from "@/action/supabase";
 import type { Availability, User, Week } from "@/types";
 import UserSkeleton from "@/components/user-skeleton";
-import MonthlyAvailabilityCard from "@/components/monthly-availability-card";
-import WeeklyAvailabilityCard from "@/components/weekly-availability-card";
+import WeeklyAvailabilityCard, { type StudentReply } from "@/components/weekly-availability-card";
+import { getWeekDateRange, isoWeekId } from "@/help_functions";
+import { availabilityTable, toCsv, toPrintHtml } from "@/lib/availability-report";
+
+const nameOf = (user: User) => user.nickname || user.first_name;
+
+// Planning is always for the weeks ahead, so start on next week.
+const nextWeekStart = () => addWeeks(startOfWeek(new Date(), { weekStartsOn: 1 }), 1);
 
 export default function DataPage() {
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [currentWeekStart, setCurrentWeekStart] = useState<Date>(
-    startOfWeek(new Date(), { weekStartsOn: 1 }),
-  );
-  const [comments, setComments] = useState<Record<string, Record<string, string>>>({});
-  const [viewMode, setViewMode] = useState<"month" | "week">("week");
+  const [weekStart, setWeekStart] = useState<Date>(nextWeekStart);
   const [sortBy, setSortBy] = useState<"name" | "hours">("name");
   const [availabilityData, setAvailabilityData] = useState<Availability[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [students, setStudents] = useState<User[]>([]);
   const [weeks, setWeeks] = useState<Week[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [refreshing, setRefreshing] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [printing, setPrinting] = useState(false);
-
-  const escapeHtml = (value: unknown) =>
-    String(value ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/\"/g, "&quot;")
-      .replace(/'/g, "&#039;");
 
   const fetchData = async () => {
     setRefreshing(true);
     try {
-      const [availRes, usersRes, weeksRes, commentsRes] = await Promise.all([
+      const [replies, users, allWeeks] = await Promise.all([
         getAllAvailability(),
         getAllUsers(),
         getAllWeeks(),
-        getComments(),
       ]);
-      // console.log("These is all the data: ", availRes, usersRes, weeksRes, commentsRes);
-      const allowedUsers = usersRes.filter((u) => u.allowed && u.role == "student");
-      setAvailabilityData(availRes);
-      setUsers(allowedUsers);
-      setWeeks(weeksRes);
-      const commentsMap: Record<string, Record<string, string>> = {};
-      commentsRes.forEach((comment) => {
-        if (!commentsMap[comment.email]) {
-          commentsMap[comment.email] = {};
-        }
-
-        commentsMap[comment.email][comment.week_id] = comment.comment;
-        // console.log("These are the comments: ", commentsMap[comment.email]);
-      });
-      setComments(commentsMap);
-      // console.log("Fetched comments:", commentsMap);
-      setLoading(false);
+      setAvailabilityData(replies);
+      setStudents(users.filter((u) => u.allowed && u.role === "student"));
+      setWeeks(allWeeks);
+      setStatus("ready");
+      return true;
     } catch (error) {
-      console.error("Error fetching data:", error);
-      toast.error("Failed to load data");
-      setLoading(false);
+      console.error("Error fetching availability:", error);
+      toast.error("Couldn't load the availability");
+      setStatus((prev) => (prev === "ready" ? prev : "failed"));
+      return false;
     } finally {
       setRefreshing(false);
     }
   };
 
-  const handleDownload = async () => {
-    setDownloading(true);
-    try {
-      const rows = await exportAvailability();
-      const currentIsoWeek = getISOWeek(currentWeekStart);
-      const currentIsoYear = getISOWeekYear(currentWeekStart);
-      const currentWeek = weeks.find(
-        (week) => week.week_number === currentIsoWeek && week.year === currentIsoYear,
-      );
+  useEffect(() => {
+    const load = async () => {
+      await fetchData();
+    };
+    load();
+  }, []);
 
-      const weekRows = currentWeek
-        ? rows.filter((row) => row.week_id === currentWeek.id)
-        : rows.filter((row) => row.week_number === currentIsoWeek);
-      if (availabilityData && availabilityData.length > 0) {
-        // Create CSV content
-        const csvContent = await getCsvAvailabilities(weekRows);
+  if (status === "loading") return <UserSkeleton />;
 
-        // Create and download the file
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-        const link = document.createElement("a");
-        if (link.download !== undefined) {
-          const url = URL.createObjectURL(blob);
-          link.setAttribute("href", url);
-          link.setAttribute("download", `availability-week-${getISOWeek(currentWeekStart)}.csv`);
-          link.style.visibility = "hidden";
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        }
-      } else {
-        toast.error("No availability data to export");
-      }
-    } catch (error) {
-      console.error("Error exporting data:", error);
-      toast.error("Failed to export data");
-    } finally {
-      setDownloading(false);
-    }
+  if (status === "failed") {
+    return (
+      <div className="flex flex-col items-start gap-3 p-6">
+        <p>The availability couldn&apos;t be loaded.</p>
+        <Button variant="outline" onClick={fetchData} disabled={refreshing}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  const weekId = isoWeekId(weekStart);
+  const week = weeks.find((w) => w.id === weekId);
+  const replyByEmail = new Map(
+    availabilityData.filter((a) => a.week_id === weekId).map((a) => [a.email, a]),
+  );
+  const replies: StudentReply[] = [];
+  const missing: User[] = [];
+  for (const user of students) {
+    const reply = replyByEmail.get(user.email);
+    if (reply) replies.push({ user, name: nameOf(user), reply });
+    else missing.push(user);
+  }
+  const byName = (a: StudentReply, b: StudentReply) => a.name.localeCompare(b.name);
+  replies.sort((a, b) =>
+    sortBy === "hours" ? b.reply.hours - a.reply.hours || byName(a, b) : byName(a, b),
+  );
+  missing.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+
+  const buildTable = () =>
+    availabilityTable(replies.map(({ user, name, reply }) => ({ name, email: user.email, reply })));
+
+  const handleDownload = () => {
+    const url = URL.createObjectURL(
+      new Blob([toCsv(buildTable())], { type: "text/csv;charset=utf-8;" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `availability-${weekId}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
-  const handlePrint = async () => {
-    setPrinting(true);
+  const handlePrint = () => {
     const printWindow = window.open("", "_blank");
-
     if (!printWindow) {
-      toast.error("Unable to open print preview. Please allow pop-ups.");
-      setPrinting(false);
+      toast.error("Allow pop-ups for this site to print.");
       return;
     }
+    const [year, number] = weekId.split("-").map(Number);
+    const title = `Availability week ${number} (${getWeekDateRange(number, year)}, ${year})`;
+    printWindow.document.write(toPrintHtml(title, buildTable()));
+    printWindow.document.close();
+    printWindow.onafterprint = () => printWindow.close();
+    printWindow.focus();
+    printWindow.print();
+  };
 
-    // printWindow.document.write(`
-    //   <!doctype html>
-    //   <html>
-    //     <head>
-    //       <meta charset="utf-8" />
-    //       <title>Preparing print...</title>
-    //       <style>
-    //         body { font-family: Arial, sans-serif; margin: 24px; color: #111; }
-    //         p { color: #444; }
-    //       </style>
-    //     </head>
-    //     <body>
-    //       <p>Preparing availability report...</p>
-    //     </body>
-    //   </html>
-    // `);
-    // printWindow.document.close();
-
-    try {
-      const rows = await exportAvailability();
-      const currentIsoWeek = getISOWeek(currentWeekStart);
-      const currentIsoYear = getISOWeekYear(currentWeekStart);
-      const currentWeek = weeks.find(
-        (week) => week.week_number === currentIsoWeek && week.year === currentIsoYear,
-      );
-
-      const weekRows = currentWeek
-        ? rows.filter((row) => row.week_id === currentWeek.id)
-        : rows.filter((row) => row.week_number === currentIsoWeek);
-
-      if (!weekRows || weekRows.length === 0) {
-        printWindow.close();
-        toast.error("No availability data to print for this week");
-        return;
-      }
-
-      const title = `Availability Report - Week ${currentIsoWeek}`;
-      const tableRows = weekRows
-        .map(
-          (row) => `
-            <tr>
-              <td>${escapeHtml(row.email)}</td>
-              <td>${escapeHtml(row.week_id)}</td>
-              <td>${escapeHtml(row.monday)}</td>
-              <td>${escapeHtml(row.tuesday)}</td>
-              <td>${escapeHtml(row.wednesday)}</td>
-              <td>${escapeHtml(row.thursday)}</td>
-              <td>${escapeHtml(row.friday)}</td>
-              <td>${escapeHtml(row.saturday)}</td>
-              <td>${escapeHtml(row.sunday)}</td>
-              <td>${escapeHtml(row.week_number)}</td>
-              <td>${escapeHtml(row.hours)}</td>
-              <td>${escapeHtml(row.comment)}</td>
-            </tr>
-          `,
-        )
-        .join("");
-
-      printWindow.document.write(`
-        <!doctype html>
-        <html>
-          <head>
-            <meta charset="utf-8" />
-            <title>${escapeHtml(title)}</title>
-            <style>
-              body { font-family: Arial, sans-serif; margin: 24px; color: #111; }
-              h1 { margin: 0 0 8px; font-size: 20px; }
-              p { margin: 0 0 16px; color: #444; font-size: 12px; }
-              table { width: 100%; border-collapse: collapse; font-size: 11px; }
-              th, td { border: 1px solid #d4d4d8; padding: 6px 8px; text-align: left; }
-              th { background: #f4f4f5; }
-              tr:nth-child(even) { background: #fafafa; }
-              @media print {
-                body { margin: 12px; }
-                table { page-break-inside: auto; }
-                tr { page-break-inside: avoid; page-break-after: auto; }
-              }
-            </style>
-          </head>
-          <body>
-            <h1>${escapeHtml(title)}</h1>
-            <p>Generated on ${escapeHtml(format(new Date(), "PPpp"))}</p>
-            <table>
-              <thead>
-                <tr>
-                  <th>Email</th>
-                  <th>Week ID</th>
-                  <th>Monday</th>
-                  <th>Tuesday</th>
-                  <th>Wednesday</th>
-                  <th>Thursday</th>
-                  <th>Friday</th>
-                  <th>Saturday</th>
-                  <th>Sunday</th>
-                  <th>Week Number</th>
-                  <th>Hours Desired</th>
-                  <th>Comment</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${tableRows}
-              </tbody>
-            </table>
-          </body>
-        </html>
-      `);
-
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.print();
-      printWindow.close();
-      toast.success("Print dialog opened");
-    } catch (error) {
-      console.error("Error printing data:", error);
-      toast.error("Failed to print data");
-    } finally {
-      setPrinting(false);
-    }
+  const handleRefresh = async () => {
+    if (await fetchData()) toast.success("Up to date");
   };
 
   const handleDayOverwritten = (updated: Availability) => {
     setAvailabilityData((prev) =>
-      prev.map((a) =>
-        a.email === updated.email && a.week_id === updated.week_id ? updated : a,
-      ),
+      prev.map((a) => (a.email === updated.email && a.week_id === updated.week_id ? updated : a)),
     );
   };
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  // Stats
-  const activeWeeksCount = [...new Set(availabilityData.map((a) => a.week_number))].length;
-  const studentsSubmitted = [...new Set(availabilityData.map((a) => a.email))].length;
-  const totalSubmissions = availabilityData.length;
-
-  if (loading) {
-    return <UserSkeleton />;
-  }
-
   return (
-    <div className="flex flex-col gap-6 p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold md:text-3xl">Availability Overview</h1>
-            <p className="text-muted-foreground">
-              View student availability across all active weeks
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <Button
-              variant="outline"
-              onClick={() => {
-                handleDownload();
-                toast.success("Data downloaded");
-              }}
-              disabled={downloading || printing}
-            >
-              <Download className={cn("mr-2 h-4 w-4", downloading && "animate-bounce")} />
-              {downloading ? "Downloading..." : "Download"}
-            </Button>
-            <Button variant="outline" onClick={handlePrint} disabled={printing || downloading}>
-              <Printer className={cn("mr-2 h-4 w-4", printing && "animate-pulse")} />
-              {printing ? "Preparing..." : "Print"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => {
-                fetchData();
-                toast.success("Data refreshed");
-              }}
-              disabled={refreshing}
-            >
-              <RefreshCw className={cn("mr-2 h-4 w-4", refreshing && "animate-spin")} />
-              {refreshing ? "Refreshing..." : "Refresh"}
-            </Button>
-          </div>
+    <div className="flex flex-col gap-6 p-2 sm:p-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold md:text-3xl">Availability Overview</h1>
+          <p className="text-muted-foreground">When students can work, week by week</p>
         </div>
-
-        {/* View Mode Toggle */}
-        <div className="flex flex-col gap-3">
-          {/* <div className="flex gap-2">
-            <Button
-              variant={viewMode === "week" ? "default" : "outline"}
-              onClick={() => setViewMode("week")}
-              size="sm"
-            >
-              Weekly View
-            </Button>
-            <Button
-              variant={viewMode === "month" ? "default" : "outline"}
-              onClick={() => setViewMode("month")}
-              size="sm"
-            >
-              Monthly View
-            </Button>
-          </div> */}
-
-          {/* Sort Options - Only show in week view */}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleDownload}
+            disabled={replies.length === 0}
+          >
+            <Download className="h-4 w-4" />
+            Download
+          </Button>
+          <Button variant="outline" size="sm" onClick={handlePrint} disabled={replies.length === 0}>
+            <Printer className="h-4 w-4" />
+            Print
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+            <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
+            Refresh
+          </Button>
         </div>
       </div>
-
-      {/* Stats */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="flex items-center gap-4 pt-6">
-            <div className="rounded-lg p-3">
-              <Calendar className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold">{activeWeeksCount}</p>
-              <p className="text-sm text-muted-foreground">Weeks with submissions</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center gap-4 pt-6">
-            <div className="rounded-lg p-3">
-              <Users className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold">{studentsSubmitted}</p>
-              <p className="text-sm text-muted-foreground">Students submitted</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex items-center gap-4 pt-6">
-            <div className="rounded-lg p-3">
-              <Clock className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold">{totalSubmissions}</p>
-              <p className="text-sm text-muted-foreground">Total submissions</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Legend */}
-      <div className="flex flex-wrap gap-4">
-        <div className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded-full bg-green-500" />
-          <span className="text-sm">Full Day</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded-full bg-amber-500" />
-          <span className="text-sm">Morning</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded-full bg-blue-500" />
-          <span className="text-sm">Afternoon</span>
-        </div>
-        <p className="text-sm text-muted-foreground ml-auto">
-          {viewMode === "month" ? "Click on a day to see details" : ""}
-        </p>
-      </div>
-
-      {/* <MonthlyAvailabilityCard
-        //   currentMonth={currentMonth}
-        //   onMonthChange={setCurrentMonth}
-        //   availabilityData={availabilityData}
-        //   users={users}
-        //   weeks={weeks}
-        // / */}
 
       <WeeklyAvailabilityCard
-        currentWeekStart={currentWeekStart}
-        onWeekChange={setCurrentWeekStart}
+        weekStart={weekStart}
+        onWeekChange={setWeekStart}
+        onNextWeek={() => setWeekStart(nextWeekStart())}
+        week={week}
+        replies={replies}
+        missing={missing.map((user) => ({ email: user.email, name: nameOf(user) }))}
         sortBy={sortBy}
         onSortByChange={setSortBy}
-        availabilityData={availabilityData}
-        users={users}
-        weeks={weeks}
-        comments={comments}
         onDayOverwritten={handleDayOverwritten}
       />
     </div>

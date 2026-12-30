@@ -65,8 +65,8 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 | `/(user)/planning`         | Students view their published schedule                                |
 | `/(admin)/admin`           | Upcoming weeks (next week first): replies, open/close for students, link to plan |
 | `/(admin)/admin/maker`     | Weekly shift planner (click a day to edit) + AI generation; opens on next week, or `?week={id}` |
-| `/(admin)/admin/all-users` | Approve users, change roles, assign stores                            |
-| `/(admin)/admin/data`      | Export availability data as CSV                                       |
+| `/(admin)/admin/all-users` | Approve users, change roles, assign stores and timetables              |
+| `/(admin)/admin/data`      | Student availability per week (opens on next week); edit a day, download CSV, print |
 | `/planning/[weekLabel]`    | Public per-week planning view (navigable by week label)               |
 | `/api/export`              | Excel export endpoint                                                 |
 
