@@ -521,6 +521,29 @@ export default function WeeklyPlanner() {
 		return total;
 	};
 
+	// Hours per store for the side table. "Other" only shows up when it has hours.
+	const hoursRows = stores
+		.map((store) => {
+			const isOther = otherStore?.id === store.id;
+			return {
+				store,
+				isOther,
+				neuhaus: neuhausHoursAtStore(store.id),
+				interim: interimHoursAtStore(store.id),
+				total: totalStoreHours(store.id),
+				absent: isOther ? 0 : absentHoursAtStore(store.id),
+			};
+		})
+		.filter(({ isOther, total }) => !isOther || total > 0);
+	const workedHours = (shifts: Shift[]) =>
+		shifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
+	const weekHours = {
+		neuhaus: workedHours(weekShifts.filter((s) => fixEmails.has(s.email))),
+		interim: workedHours(weekShifts.filter((s) => !fixEmails.has(s.email))),
+		total: workedHours(weekShifts),
+		absent: weekShifts.reduce((sum, s) => sum + getShiftAbsenceHours(s), 0),
+	};
+
 	// ── Dialog helpers ─────────────────────────────────────────────────────────
 
 	const selectedDayKey = selectedDay ? format(selectedDay, "yyyy-MM-dd") : null;
@@ -1059,10 +1082,11 @@ export default function WeeklyPlanner() {
 			{currentWeek !== "null" && weekDays.length > 0 && (
 				<div className="@container">
 				<div className="flex flex-col gap-4 @5xl:flex-row @5xl:items-start">
-				{/* Store coverage: beside the planner when there is room, otherwise above it */}
+				{/* Week summary: beside the planner when there is room, otherwise above it */}
+				<div className="grid items-start gap-4 @3xl:grid-cols-2 @5xl:sticky @5xl:top-4 @5xl:order-last @5xl:max-h-[calc(100vh-2rem)] @5xl:w-64 @5xl:shrink-0 @5xl:grid-cols-1 @5xl:overflow-y-auto [scrollbar-width:thin]">
 				<section
 					aria-labelledby="coverage-title"
-					className="rounded-xl border bg-card shadow-sm overflow-hidden @5xl:sticky @5xl:top-4 @5xl:order-last @5xl:w-64 @5xl:shrink-0"
+					className="rounded-xl border bg-card shadow-sm overflow-hidden"
 				>
 					<div className="flex items-baseline justify-between gap-2 px-3 py-3 border-b bg-muted/30">
 						<h2 id="coverage-title" className="font-semibold text-sm">
@@ -1130,6 +1154,91 @@ export default function WeeklyPlanner() {
 						</tbody>
 					</table>
 				</section>
+
+				<section
+					aria-labelledby="hours-title"
+					className="rounded-xl border bg-card shadow-sm overflow-hidden"
+				>
+					<h2
+						id="hours-title"
+						className="px-3 py-3 border-b bg-muted/30 font-semibold text-sm"
+					>
+						Hours per week
+					</h2>
+					<table className="w-full table-fixed text-xs">
+						<thead>
+							<tr className="text-muted-foreground">
+								<th className="w-24 @md:w-40 @3xl:w-32 @5xl:w-[5.5rem]">
+									<span className="sr-only">Store</span>
+								</th>
+								<th scope="col" className="py-1.5 text-right font-medium" title="Permanent staff">
+									Neuhaus
+								</th>
+								<th scope="col" className="py-1.5 text-right font-medium" title="Everyone else">
+									Interim
+								</th>
+								<th scope="col" className="py-1.5 pr-3 text-right font-medium @5xl:w-16">
+									Total
+								</th>
+							</tr>
+						</thead>
+						<tbody>
+							{hoursRows.map(({ store, isOther, neuhaus, interim, total, absent }) => {
+								const color = colorMode && !isOther ? getStoreColor(store.id) : null;
+								return (
+									<tr key={store.id} className="border-t">
+										<th
+											scope="row"
+											className="py-1.5 pl-3 pr-1 text-left font-medium"
+											style={color ? { backgroundColor: color.bg, color: color.text } : undefined}
+											title={store.name}
+										>
+											<span className="block truncate">{store.name}</span>
+											{absent > 0 && (
+												<span
+													className={cn(
+														"block whitespace-nowrap font-normal",
+														!color && "text-amber-700 dark:text-amber-400",
+													)}
+												>
+													{fmt(absent)} absent
+												</span>
+											)}
+										</th>
+										{[neuhaus, interim, total].map((h, i) => (
+											<td
+												key={i}
+												className={cn(
+													"py-1.5 text-right tabular-nums",
+													i === 2 && "pr-3 font-semibold",
+													h === 0 && "font-normal text-muted-foreground",
+												)}
+											>
+												{h > 0 ? fmt(h) : "–"}
+											</td>
+										))}
+									</tr>
+								);
+							})}
+						</tbody>
+						<tfoot>
+							<tr className="border-t bg-muted/30 font-semibold">
+								<th scope="row" className="py-2 pl-3 pr-1 text-left font-semibold">
+									All stores
+									{weekHours.absent > 0 && (
+										<span className="block whitespace-nowrap font-normal text-amber-700 dark:text-amber-400">
+											{fmt(weekHours.absent)} absent
+										</span>
+									)}
+								</th>
+								<td className="py-2 text-right tabular-nums">{fmt(weekHours.neuhaus) || "–"}</td>
+								<td className="py-2 text-right tabular-nums">{fmt(weekHours.interim) || "–"}</td>
+								<td className="py-2 pr-3 text-right tabular-nums">{fmt(weekHours.total) || "–"}</td>
+							</tr>
+						</tfoot>
+					</table>
+				</section>
+				</div>
 
 				<div className="min-w-0 flex-1 rounded-xl border bg-card shadow-sm overflow-hidden">
 					{/* Table caption */}
@@ -1453,184 +1562,6 @@ export default function WeeklyPlanner() {
 											);
 										})}
 
-										{/* ── Stats summary ──────────────────────────────────── */}
-										{/* Spacer */}
-										<tr>
-											<td
-												colSpan={1 + 7 + stores.length + 2}
-												className="h-3 border-t-2 border-border/30 bg-muted/5"
-											/>
-										</tr>
-
-										{/* HOURS PER WEEK sub-header */}
-										<tr className="bg-muted/10 border-b">
-											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-xs font-bold uppercase tracking-widest text-muted-foreground border-r">
-												Hours per Week
-											</td>
-											{weekDayKeys.map((key) => (
-												<td key={key} className="border-r" />
-											))}
-											{stores.map((store) => {
-												const color = getStoreColor(store.id);
-												return (
-													<td key={store.id} className="px-1 py-1.5 text-center border-r">
-														<span
-															className="text-xs font-bold uppercase tracking-wide"
-															style={color ? { color: color.text } : undefined}
-														>
-															{store.name.length > 7 ? store.name.slice(0, 6) + "…" : store.name}
-														</span>
-													</td>
-												);
-											})}
-											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-xs font-bold uppercase tracking-wide text-muted-foreground">
-												Total
-											</td>
-										</tr>
-
-										{/* NEUHAUS row */}
-										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground border-r">
-												Neuhaus
-											</td>
-											{weekDayKeys.map((key) => (
-												<td key={key} className="border-r" />
-											))}
-											{stores.map((store) => {
-												const h = neuhausHoursAtStore(store.id);
-												return (
-													<td
-														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-xs"
-													>
-														{h > 0 ? (
-															<span className="font-semibold">{fmt(h)}</span>
-														) : (
-															<span className="text-muted-foreground/30">—</span>
-														)}
-													</td>
-												);
-											})}
-											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-xs font-bold">
-												{fmt(
-													weekShifts
-														.filter((s) => fixEmails.has(s.email))
-														.reduce((sum, s) => sum + getShiftWorkedHours(s), 0),
-												)}
-											</td>
-										</tr>
-
-										{/* INTERIM row */}
-										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground border-r">
-												Interim
-											</td>
-											{weekDayKeys.map((key) => (
-												<td key={key} className="border-r" />
-											))}
-											{stores.map((store) => {
-												const h = interimHoursAtStore(store.id);
-												return (
-													<td
-														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-xs"
-													>
-														{h > 0 ? (
-															<span className="font-semibold">{fmt(h)}</span>
-														) : (
-															<span className="text-muted-foreground/30">—</span>
-														)}
-													</td>
-												);
-											})}
-											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-xs font-bold">
-												{fmt(
-													weekShifts
-														.filter((s) => !fixEmails.has(s.email))
-														.reduce((sum, s) => sum + getShiftWorkedHours(s), 0),
-												)}
-											</td>
-										</tr>
-
-										{/* TOTAL WORKED row */}
-										<tr className="border-b bg-muted/10 font-semibold">
-											<td className="sticky left-0 z-20 bg-muted/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-foreground border-r">
-												Total Worked
-											</td>
-											{weekDayKeys.map((key) => (
-												<td key={key} className="border-r" />
-											))}
-											{stores.map((store) => {
-												const total = totalStoreHours(store.id);
-												return (
-													<td
-														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-xs"
-													>
-														{total > 0 ? (
-															<span className="font-bold">{fmt(total)}</span>
-														) : (
-															<span className="text-muted-foreground/30">—</span>
-														)}
-													</td>
-												);
-											})}
-											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-xs font-bold">
-												{fmt(
-													weekShifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0),
-												)}
-											</td>
-										</tr>
-
-										{/* ABSENT row */}
-										<tr className="border-b">
-											<td className="sticky left-0 z-20 bg-card px-3 py-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 border-r">
-												Absent
-											</td>
-											{weekDayKeys.map((key) => (
-												<td key={key} className="border-r" />
-											))}
-											{stores.map((store) => {
-												const h = absentHoursAtStore(store.id);
-												const isOther = otherStore?.id === store.id;
-												return (
-													<td
-														key={store.id}
-														className="border-r px-1 py-1.5 text-center text-xs"
-													>
-														{isOther ? (
-															<span className="text-muted-foreground/40 text-xs">NA</span>
-														) : h > 0 ? (
-															<span className="font-semibold text-amber-600 dark:text-amber-400">
-																{fmt(h)}
-															</span>
-														) : (
-															<span className="text-muted-foreground/30">—</span>
-														)}
-													</td>
-												);
-											})}
-											<td className="border-r" />
-											<td className="px-1 py-1.5 text-center text-xs">
-												{(() => {
-													const total = weekShifts.reduce(
-														(sum, s) => sum + getShiftAbsenceHours(s),
-														0,
-													);
-													return total > 0 ? (
-														<span className="font-semibold text-amber-600 dark:text-amber-400">
-															{fmt(total)}
-														</span>
-													) : (
-														<span className="text-muted-foreground/30">—</span>
-													);
-												})()}
-											</td>
-										</tr>
 									</>
 								)}
 							</tbody>
