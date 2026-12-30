@@ -1,15 +1,21 @@
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { getPlanningPageData } from "@/action/supabase";
+import { getMyAccessibleWeekIds, getPlanningPageData } from "@/action/supabase";
 import { getCurrentUser } from "@/lib/auth-guards";
 import { format, addDays } from "date-fns";
 import { fr } from "date-fns/locale";
-import { getWeekStartDate, getShiftWorkedHours, getShiftAbsenceHours } from "@/help_functions";
+import {
+  getWeekStartDate,
+  getShiftWorkedHours,
+  getShiftAbsenceHours,
+  weeksFromNow,
+} from "@/help_functions";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, LayoutDashboard, Home } from "lucide-react";
 import type { Shift, Store } from "@/types";
 import { cn } from "@/lib/utils";
 import IcalSubscribeButton from "@/components/ical-subscribe-button";
+import ClosedWeekNote from "@/components/closed-week-note";
 
 // ── Store colours ─────────────────────────────────────────────────────────────
 const STORE_COLOURS = [
@@ -103,6 +109,14 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
       ? [allSorted[currentUserIdx], ...allSorted.filter((_, i) => i !== currentUserIdx)]
       : allSorted;
 
+  // Only for people who still have to work this week and can't change it in the
+  // app: it may have been reopened for them alone.
+  const showClosedNote =
+    !week.is_active &&
+    weeksFromNow(week) >= 0 &&
+    shifts.some((s) => s.email === currentUserEmail && s.store_id != null) &&
+    !(await getMyAccessibleWeekIds()).includes(week.id);
+
   function shiftFor(email: string, dateKey: string): Shift | undefined {
     return shifts.find((s) => s.email === email && s.shift_date === dateKey);
   }
@@ -159,6 +173,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
 
       {/* Schedule */}
       <main className="max-w-5xl mx-auto px-4 py-6 sm:px-6 space-y-3">
+        {showClosedNote && <ClosedWeekNote week={week} />}
         {sortedUsers.length === 0 ? (
           <p className="text-center text-muted-foreground py-16 text-sm">
             No schedule available for this week yet.

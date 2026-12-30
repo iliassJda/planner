@@ -46,6 +46,7 @@ import {
 } from "@/action/supabase";
 // import { useRouter } from "next/navigation";
 import { getWeekDateRange, getWeekStartDate, hasAnyAvailability } from "@/help_functions";
+import ClosedWeekNote from "@/components/closed-week-note";
 import { format, addDays } from "date-fns";
 
 import { getInitials } from "@/help_functions";
@@ -1166,13 +1167,7 @@ export default function Dashboard() {
                                   );
                                 })}
                               </div>
-                              {!weekActive && (
-                                <p className="pt-4 flex items-center gap-2 text-sm text-muted-foreground">
-                                  <Lock className="h-4 w-4 flex-shrink-0" />
-                                  This week has been closed by an admin — availability can no longer
-                                  be edited. Please make contact for emergency changes.
-                                </p>
-                              )}
+                              {!weekActive && <ClosedWeekNote week={week} className="pt-4" />}
                               <div className="pt-4 flex justify-end">
                                 <Button
                                   onClick={() => handleEditSubmittedWeek(week)}
