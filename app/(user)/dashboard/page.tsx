@@ -45,7 +45,14 @@ import {
   saveAvailabilityTemplate,
 } from "@/action/supabase";
 // import { useRouter } from "next/navigation";
-import { getWeekDateRange, getWeekStartDate, hasAnyAvailability } from "@/help_functions";
+import {
+  getWeekDateRange,
+  getWeekDateRangeWithYear,
+  getWeekStartDate,
+  hasAnyAvailability,
+  weeksFromNow,
+} from "@/help_functions";
+import ClosedWeekNote from "@/components/closed-week-note";
 import { format, addDays } from "date-fns";
 
 import { getInitials } from "@/help_functions";
@@ -424,6 +431,14 @@ export default function Dashboard() {
   const pendingWeeks = activeWeeks.filter((w) => !submittedWeeks.has(w.id));
   // const completedWeeks = activeWeeks.filter((w) => submittedWeeks.has(w.id));
   const completedWeeks = currentAvailability;
+
+  // Sent weeks: what can still be changed first, then what is coming up, and past
+  // weeks last. The next one to matter is always at the top of its group.
+  const submittedGroup = (week: Availability): "open" | "locked" | "past" => {
+    if (weeksFromNow(week) < 0) return "past";
+    return isWeekActive(week.week_id) ? "open" : "locked";
+  };
+  const GROUP_ORDER = ["open", "locked", "past"];
   // const completedWeeks =
   // console.log("Completed Weeks:", completedWeeks);
 
@@ -1048,31 +1063,31 @@ export default function Dashboard() {
             {completedWeeks
               .slice()
               .sort((a, b) => {
-                const aLocked = !isWeekActive(a.week_id);
-                const bLocked = !isWeekActive(b.week_id);
-                if (aLocked !== bLocked) return aLocked ? 1 : -1;
-                // week_id is "{year}-{week}": order by year first so 2027's weeks
-                // don't interleave with 2026's.
-                const aYear = Number(a.week_id.split("-")[0]);
-                const bYear = Number(b.week_id.split("-")[0]);
-                if (aYear !== bYear) return aYear - bYear;
-                return a.week_number - b.week_number;
+                const group = submittedGroup(a);
+                const byGroup =
+                  GROUP_ORDER.indexOf(group) - GROUP_ORDER.indexOf(submittedGroup(b));
+                if (byGroup !== 0) return byGroup;
+                // Counted from today, so weeks of different years stay in order.
+                const byDate = weeksFromNow(a) - weeksFromNow(b);
+                return group === "past" ? -byDate : byDate;
               })
               .map((week, index, sortedWeeks) => {
                 const isExpanded = expandedWeeks.has(week.week_id);
                 const availableDaysCount = getSubmittedWeekAvailabilityCount(week);
                 const weekActive = isWeekActive(week.week_id);
-                const showLockedSeparator =
-                  !weekActive && index > 0 && isWeekActive(sortedWeeks[index - 1].week_id);
+                const group = submittedGroup(week);
+                const startsGroup =
+                  group !== "open" &&
+                  (index === 0 || submittedGroup(sortedWeeks[index - 1]) !== group);
 
                 return (
                   <Fragment key={week.week_id}>
-                    {showLockedSeparator && (
+                    {startsGroup && (
                       <div className="flex items-center gap-3 py-1">
                         <div className="h-px flex-1 bg-border" />
                         <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                          <Lock className="h-3 w-3" />
-                          Locked
+                          {group === "locked" && <Lock className="h-3 w-3" />}
+                          {group === "locked" ? "Locked" : "Past weeks"}
                         </span>
                         <div className="h-px flex-1 bg-border" />
                       </div>
@@ -1097,7 +1112,7 @@ export default function Dashboard() {
                                 <p className="text-sm text-muted-foreground">
                                   {availableDaysCount} day{availableDaysCount !== 1 ? "s" : ""}{" "}
                                   available • {week.hours > 0 && `${week.hours} hours desired • `}(
-                                  {getWeekDateRange(week.week_number, week.year)})
+                                  {getWeekDateRangeWithYear(week.week_number, week.year)})
                                   {week.comment && ` • ${week.comment}`}
                                 </p>
                               </div>
@@ -1166,13 +1181,7 @@ export default function Dashboard() {
                                   );
                                 })}
                               </div>
-                              {!weekActive && (
-                                <p className="pt-4 flex items-center gap-2 text-sm text-muted-foreground">
-                                  <Lock className="h-4 w-4 flex-shrink-0" />
-                                  This week has been closed by an admin — availability can no longer
-                                  be edited. Please make contact for emergency changes.
-                                </p>
-                              )}
+                              {!weekActive && <ClosedWeekNote week={week} className="pt-4" />}
                               <div className="pt-4 flex justify-end">
                                 <Button
                                   onClick={() => handleEditSubmittedWeek(week)}
