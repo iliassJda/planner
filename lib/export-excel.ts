@@ -224,16 +224,16 @@ export async function exportWeekToExcel({
 			cell.border = { right: { style: "thin", color: { argb: argb("#e2e8f0") } } };
 		});
 
-		// Absent cell
+		// Absent and Total match the planner's own columns: recorded absences, and
+		// worked + absent hours. The hours a student asked for sit under their name.
 		const absentCol = 2 + dayCount + storeCount;
 		const absentCell = sheet.getCell(rowNum, absentCol);
-		const absent = target != null ? Math.max(0, target - assigned) : null;
-		if (absent != null && absent > 0) {
+		const absent = weekShifts
+			.filter((s) => s.email === entry.user.email && weekDayKeys.includes(s.shift_date))
+			.reduce((sum, s) => sum + getShiftAbsenceHours(s), 0);
+		if (absent > 0) {
 			absentCell.value = fmt(absent);
 			absentCell.font = { size: 9, bold: true, color: { argb: argb("#d97706") } };
-		} else if (absent === 0 && assigned > 0) {
-			absentCell.value = "✓";
-			absentCell.font = { size: 9, color: { argb: argb("#10b981") } };
 		} else {
 			absentCell.value = "";
 		}
@@ -244,7 +244,7 @@ export async function exportWeekToExcel({
 		// Total cell
 		const totalCol = 2 + dayCount + storeCount + 1;
 		const totalCell = sheet.getCell(rowNum, totalCol);
-		totalCell.value = target != null ? fmt(target) : "";
+		totalCell.value = fmt(assigned + absent);
 		totalCell.font = { size: 9, bold: true };
 		totalCell.fill = rowFill;
 		totalCell.alignment = { vertical: "middle", horizontal: "center" };
@@ -306,7 +306,7 @@ export async function exportWeekToExcel({
 	const grandTotalCell = sheet.getCell(summaryRowNum, 2 + dayCount + storeCount + 1);
 	const grandTotal = weekShifts
 		.filter((s) => weekDayKeys.includes(s.shift_date))
-		.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
+		.reduce((sum, s) => sum + getShiftWorkedHours(s) + getShiftAbsenceHours(s), 0);
 	grandTotalCell.value = grandTotal > 0 ? fmt(grandTotal) : "";
 	grandTotalCell.font = { bold: true, size: 9 };
 	grandTotalCell.fill = summaryFill;

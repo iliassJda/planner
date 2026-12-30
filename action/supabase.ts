@@ -1149,12 +1149,12 @@ async function saveTimetable(
   return true;
 }
 
-async function getPlanningPageData(weekLabel?: string) {
+async function getPlanningPageData(weekKey?: string) {
   // Team names, photos and every shift: approved staff only. The pages that
   // call this check too, but the function must not rely on its callers.
   await requireUser();
 
-  const { getWeekStartDate } = await import("@/help_functions");
+  const { getWeekStartDate, findWeekByKey, pickDefaultWeek } = await import("@/help_functions");
   const { addDays, format } = await import("date-fns");
 
   // 1. Fetch all weeks for navigation, sorted chronologically
@@ -1167,14 +1167,13 @@ async function getPlanningPageData(weekLabel?: string) {
   if (weeksError) throw new Error(weeksError.message);
   const allWeeks: Week[] = (allWeeksData ?? []) as Week[];
 
-  // 2. Find the target week — by label, or fall back to the active week, then latest
-  let week: Week | null = null;
-  if (weekLabel) {
-    week = allWeeks.find((w) => w.week_label === weekLabel) ?? null;
-  }
-  if (!week) {
-    week = allWeeks.find((w) => w.is_active) ?? allWeeks[allWeeks.length - 1] ?? null;
-  }
+  // 2. Find the target week. A key ("2026-26", or an older "Week 26" link) that
+  // matches nothing returns null so the page can 404. With no key, open the week
+  // containing today: the first *active* week is the one still collecting
+  // availability, which by definition has no schedule yet.
+  const week: Week | null = weekKey
+    ? findWeekByKey(allWeeks, weekKey)
+    : pickDefaultWeek(allWeeks);
   if (!week) return null;
 
   // 3. Build the 7 date strings for this week

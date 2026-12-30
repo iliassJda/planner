@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { isCurrentUserDeveloper } from "@/action/tickets";
+import { confirmLeave } from "@/hooks/use-unsaved-changes";
 
 /**
  * Press "S" anywhere to jump to the support triage view.
@@ -59,6 +60,7 @@ export default function SupportShortcut() {
 			if (pathname === TARGET) return;
 
 			event.preventDefault();
+			if (!confirmLeave()) return;
 			router.push(TARGET);
 		};
 

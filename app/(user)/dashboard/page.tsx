@@ -132,7 +132,7 @@ export default function Dashboard() {
     const activeWeeksData: Week[] = weeksData
       .filter((week) => !availabilityData.some((a) => a.week_id === week.id))
       .filter((week) => week.is_active === true || accessIds.has(week.id))
-      .sort((a, b) => a.week_number - b.week_number);
+      .sort((a, b) => (a.year !== b.year ? a.year - b.year : a.week_number - b.week_number));
 
     setCurrentAvailability(availabilityData);
     setActiveWeeks(activeWeeksData);
@@ -1034,6 +1034,11 @@ export default function Dashboard() {
                 const aLocked = !isWeekActive(a.week_id);
                 const bLocked = !isWeekActive(b.week_id);
                 if (aLocked !== bLocked) return aLocked ? 1 : -1;
+                // week_id is "{year}-{week}": order by year first so 2027's weeks
+                // don't interleave with 2026's.
+                const aYear = Number(a.week_id.split("-")[0]);
+                const bYear = Number(b.week_id.split("-")[0]);
+                if (aYear !== bYear) return aYear - bYear;
                 return a.week_number - b.week_number;
               })
               .map((week, index, sortedWeeks) => {

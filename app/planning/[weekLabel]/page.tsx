@@ -60,8 +60,8 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
   // The dashboard shows unapproved users the access-restricted screen.
   if (!(await getCurrentUser())) redirect("/dashboard");
 
-  const label = decodeURIComponent(weekLabel);
-  const data = await getPlanningPageData(label);
+  // The segment is a week id ("2026-26"); older shared links use the label.
+  const data = await getPlanningPageData(decodeURIComponent(weekLabel));
 
   if (!data) notFound();
 
@@ -120,7 +120,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
               <Home className="h-3 w-3" />
               Neuhaus · Planning
             </Link>
-            <h1 className="text-xl font-bold tracking-tight mt-0.5">{label}</h1>
+            <h1 className="text-xl font-bold tracking-tight mt-0.5">{week.week_label}</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
               {format(weekDays[0], "d MMM", { locale: fr })} –{" "}
               {format(weekDays[6], "d MMM yyyy", { locale: fr })}
@@ -131,7 +131,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
           <div className="flex items-center gap-2 shrink-0">
             {currentUserEmail && <IcalSubscribeButton email={currentUserEmail} />}
             <Link
-              href={prevWeek ? `/planning/${encodeURIComponent(prevWeek.week_label)}` : "#"}
+              href={prevWeek ? `/planning/${prevWeek.id}` : "#"}
               aria-disabled={!prevWeek}
               className={cn(
                 "inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border bg-background transition-colors",
@@ -143,7 +143,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
             </Link>
 
             <Link
-              href={nextWeek ? `/planning/${encodeURIComponent(nextWeek.week_label)}` : "#"}
+              href={nextWeek ? `/planning/${nextWeek.id}` : "#"}
               aria-disabled={!nextWeek}
               className={cn(
                 "inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border bg-background transition-colors",
@@ -384,6 +384,9 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
 
 export async function generateMetadata({ params }: { params: Promise<{ weekLabel: string }> }) {
   const { weekLabel } = await params;
-  const label = decodeURIComponent(weekLabel);
+  const key = decodeURIComponent(weekLabel);
+  // "2026-26" → "Week 26 · 2026"; older label links keep their label.
+  const id = /^(\d{4})-(\d{1,2})$/.exec(key);
+  const label = id ? `Week ${Number(id[2])} · ${id[1]}` : key;
   return { title: `Planning ${label} · Neuhaus` };
 }
