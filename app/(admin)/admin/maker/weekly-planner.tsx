@@ -32,17 +32,15 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import {
-	getAllWeeks,
 	getAllAvailability,
-	getAllUsers,
-	getAllStoresFromRegion,
 	saveWeekSchedule,
 	getAllShifts,
 	clearWeekSchedule,
 	getTimetablesForUsers,
 	getAiUsageToday,
-	getShiftSlots,
 } from "@/action/supabase";
+import { loadPlanner } from "@/action/page-data";
+import { initialOrFresh } from "@/lib/initial-data";
 import { addDays, format } from "date-fns";
 import {
 	RefreshCw,
@@ -64,7 +62,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useUser } from "@/context/user-context";
 
 import {
 	Availability,
@@ -155,9 +152,13 @@ export type EmployeeRow = {
 	hasAvailability?: boolean;
 };
 
-export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: string }) {
-	const user = useUser();
-
+export default function WeeklyPlanner({
+	initial,
+	initialWeekId,
+}: {
+	initial: Promise<Awaited<ReturnType<typeof loadPlanner>>>;
+	initialWeekId?: string;
+}) {
 	// The selected week's id ("2026-26"). Labels repeat every year, so selecting
 	// by label would let "Week 5" edit the wrong year's week.
 	const [currentWeekId, setCurrentWeekId] = useState("null");
@@ -273,21 +274,13 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 
 	useEffect(() => {
 		const fetchData = async () => {
-			if (!user) {
-				setIsLoading(false);
-				return;
-			}
 			setIsLoading(true);
 			try {
-				const [weekData, avails, storeData, userData, shifts, slots] = await Promise.all([
-					getAllWeeks(),
-					getAllAvailability(),
-					getAllStoresFromRegion(user.region.name),
-					getAllUsers(),
-					getAllShifts(),
-					getShiftSlots(),
-				]);
-				const sortedWeeks = weekData.sort((a, b) =>
+				const { weeks, availability, stores, users, shifts, slots } = await initialOrFresh(
+					initial,
+					loadPlanner,
+				);
+				const sortedWeeks = weeks.toSorted((a, b) =>
 					a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
 				);
 				setWeeks(sortedWeeks);
@@ -295,10 +288,10 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 				const startWeek =
 					sortedWeeks.find((w) => w.id === initialWeekId) ?? pickPlanningWeek(sortedWeeks);
 				setCurrentWeekId((cur) => (cur !== "null" ? cur : (startWeek?.id ?? "null")));
-				setAvailabilityData(avails);
-				setStores(storeData);
-				setSelectedStoreId((cur) => cur || storeData[0]?.id || 0);
-				setUsers(userData);
+				setAvailabilityData(availability);
+				setStores(stores);
+				setSelectedStoreId((cur) => cur || stores[0]?.id || 0);
+				setUsers(users);
 				setAssignedShifts(shifts);
 				setDbShifts(shifts);
 				setShiftSlots(slots);
@@ -307,7 +300,10 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 			}
 		};
 		fetchData();
-	}, [user, initialWeekId]);
+		// Only when another week is asked for: loading again on any other render would
+		// replace shifts that are not saved yet.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [initialWeekId]);
 
 	// A notification was clicked while planning: show its week, with the changed
 	// availability, and leave the shifts on screen (saved or not) alone.
@@ -920,8 +916,6 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 	};
 
 	// ── Render ─────────────────────────────────────────────────────────────────
-
-	if (!user) return <div className="p-6 text-sm text-muted-foreground">No user found.</div>;
 
 	return (
 		<div className="flex flex-col gap-6 w-full max-w-[1800px] mx-auto pb-12 px-4 sm:px-6">

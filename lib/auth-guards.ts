@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { auth } from "@/auth";
 import { supabaseAdmin } from "@/utils/supabase/admin";
 import type { RoleName } from "@/types";
@@ -21,8 +22,11 @@ export type SessionUser = {
  * sign-in and would keep asserting a stale role after an admin demotes someone.
  * Returns null when there is no session, the account is unknown, or it has not
  * been approved (`allowed = false`).
+ *
+ * Cached for the length of one request, so a page, its layout and every query
+ * behind them share a single lookup. The next request reads the role again.
  */
-export async function getCurrentUser(): Promise<SessionUser | null> {
+export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
 	const session = await auth();
 	const email = session?.user?.email;
 	if (!email) return null;
@@ -37,7 +41,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 	if (!isRoleName(data.role_name)) return null;
 
 	return { email: data.email, role: data.role_name };
-}
+});
 
 /** Asserts an approved, signed-in caller. Throws otherwise. */
 export async function requireUser(): Promise<SessionUser> {

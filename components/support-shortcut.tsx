@@ -1,20 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { isCurrentUserDeveloper } from "@/action/tickets";
 import { confirmLeave } from "@/hooks/use-unsaved-changes";
 
 /**
  * Press "S" anywhere to jump to the support triage view.
  *
- * Mounted globally in the root layout, but only active for developers on the
+ * Only rendered through DeveloperShortcut, for developers on the
  * DEVELOPER_EMAILS allowlist, matching the gate on /admin/support itself.
- *
- * Access is resolved through a server action rather than by importing the auth
- * guards here: those pull in `supabaseAdmin`, and a client component cannot
- * touch the service-role key. A client component also cannot await a server
- * guard during render — hence the effect below.
  *
  * A bare letter key is only safe if it yields where a keystroke means something
  * else, so this also bails out when the user is typing, when a modifier is held,
@@ -39,17 +33,8 @@ function isTypingIn(target: EventTarget | null): boolean {
 export default function SupportShortcut() {
 	const router = useRouter();
 	const pathname = usePathname();
-	const [enabled, setEnabled] = useState(false);
 
 	useEffect(() => {
-		isCurrentUserDeveloper()
-			.then(setEnabled)
-			.catch(() => setEnabled(false));
-	}, []);
-
-	useEffect(() => {
-		if (!enabled) return;
-
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key.toLowerCase() !== KEY) return;
 			// Leave browser and OS combos alone (⌘S, Ctrl+S, Alt+S).
@@ -66,7 +51,7 @@ export default function SupportShortcut() {
 
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [enabled, router, pathname]);
+	}, [router, pathname]);
 
 	return null;
 }

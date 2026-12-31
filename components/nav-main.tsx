@@ -6,6 +6,7 @@ import {
 	SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { userData, adminData } from "@/lib/sidebar_data";
+import SidebarLink from "@/components/sidebar-link";
 import { RoleName } from "@/types";
 
 export default function NavMain({ role }: { role: RoleName }) {
@@ -16,18 +17,18 @@ export default function NavMain({ role }: { role: RoleName }) {
 					? adminData.navMain.map((item) => (
 							<SidebarMenuItem key={item.title}>
 								<SidebarMenuButton asChild>
-									<a href={item.url} className="font-medium">
+									<SidebarLink href={item.url} className="font-medium">
 										{item.title}
-									</a>
+									</SidebarLink>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 						))
 					: userData.navMain.map((item) => (
 							<SidebarMenuItem key={item.title}>
 								<SidebarMenuButton asChild>
-									<a href={item.url} className="font-medium">
+									<SidebarLink href={item.url} className="font-medium">
 										{item.title}
-									</a>
+									</SidebarLink>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 						))}

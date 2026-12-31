@@ -6,6 +6,7 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import SidebarLink from "@/components/sidebar-link";
 import { type LucideIcon } from "lucide-react";
 
 export function NavFeedback({
@@ -25,10 +26,10 @@ export function NavFeedback({
 					{items.map((item) => (
 						<SidebarMenuItem key={item.title}>
 							<SidebarMenuButton asChild size="sm">
-								<a href={item.url}>
+								<SidebarLink href={item.url}>
 									<item.icon />
 									<span>{item.title}</span>
-								</a>
+								</SidebarLink>
 							</SidebarMenuButton>
 						</SidebarMenuItem>
 					))}

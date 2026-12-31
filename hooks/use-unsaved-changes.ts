@@ -20,7 +20,8 @@ export function confirmLeave() {
  * Warns before unsaved work is lost.
  *
  * `beforeunload` covers closing, reloading and plain links. Next's <Link> swaps
- * pages without unloading, so link clicks are also caught here, ahead of React.
+ * pages without unloading, so link clicks are also caught here, ahead of React,
+ * and so are the browser's back and forward buttons.
  */
 export function useUnsavedChanges(unsaved: boolean) {
 	useEffect(() => {
@@ -41,11 +42,25 @@ export function useUnsavedChanges(unsaved: boolean) {
 			}
 		};
 
+		// Not in every browser yet; without it, back leaves without asking.
+		const { navigation } = window as { navigation?: EventTarget };
+		const onNavigate = (event: Event) => {
+			const { navigationType, destination } = event as Event & {
+				navigationType: string;
+				destination: { sameDocument: boolean };
+			};
+			// Leaving for another document is beforeunload's job.
+			if (navigationType !== "traverse" || !destination.sameDocument) return;
+			if (event.cancelable && !confirmLeave()) event.preventDefault();
+		};
+
 		window.addEventListener("beforeunload", onBeforeUnload);
+		navigation?.addEventListener("navigate", onNavigate);
 		document.addEventListener("click", onClick, true);
 		return () => {
 			document.documentElement.removeAttribute(ATTRIBUTE);
 			window.removeEventListener("beforeunload", onBeforeUnload);
+			navigation?.removeEventListener("navigate", onNavigate);
 			document.removeEventListener("click", onClick, true);
 		};
 	}, [unsaved]);
