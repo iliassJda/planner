@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/utils/supabase/admin";
 import { format, subWeeks } from "date-fns";
+import { weekIdOfDate } from "@/lib/schedule-changes";
 import type { Shift } from "@/types";
 
 /**
@@ -33,15 +34,19 @@ export async function verifyIcalToken(token: string): Promise<string | null> {
 export async function getUpcomingShiftsForUser(email: string): Promise<Shift[]> {
 	const since = format(subWeeks(new Date(), 2), "yyyy-MM-dd");
 
-	const { data, error } = await supabaseAdmin
-		.from("shifts")
-		.select("*")
-		.eq("email", email)
-		.gte("shift_date", since);
+	const [{ data, error }, { data: weeks, error: weeksError }] = await Promise.all([
+		supabaseAdmin.from("shifts").select("*").eq("email", email).gte("shift_date", since),
+		supabaseAdmin.from("Week").select("id").not("published_at", "is", null),
+	]);
 
 	if (error) throw error;
+	if (weeksError) throw weeksError;
+	const published = new Set(weeks.map((week) => week.id as string));
 
 	// Only emit calendar events for the work portion of a shift; pure absence
-	// rows (no store) never had a work component to put on the calendar.
-	return (data as Shift[]).filter((s) => s.store_id != null);
+	// rows (no store) never had a work component to put on the calendar. Drafts
+	// stay out until the manager publishes the week.
+	return (data as Shift[]).filter(
+		(s) => s.store_id != null && published.has(weekIdOfDate(s.shift_date)),
+	);
 }

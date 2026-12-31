@@ -13,8 +13,9 @@ import {
   Shift,
 } from "@/types";
 import { supabaseAdmin } from "@/utils/supabase/admin";
+import { formatInTimeZone } from "date-fns-tz";
 import { getCurrentUser, requireUser, requireAdmin } from "@/lib/auth-guards";
-import { startOfQuotaDay, nextQuotaReset } from "@/help_functions";
+import { startOfQuotaDay, nextQuotaReset, weeksFromNow } from "@/help_functions";
 import {
   groupNotifications,
   isCurrent,
@@ -23,6 +24,8 @@ import {
 } from "@/lib/notification-groups";
 import { notifyTemplateApplied, notifyWeekOpened } from "@/lib/notify";
 import { hideAbsenceReasons } from "@/lib/planning-view";
+import { notifyPeople, reachableFor } from "@/lib/push";
+import { datesOfWeek, listWeeks, peopleWithChanges } from "@/lib/schedule-changes";
 import {
   DEFAULT_SHIFT_SLOTS,
   SHIFT_SLOTS,
@@ -79,40 +82,6 @@ async function deactivateWeek(weekId: string) {
   }
 
   return updatedWeek as Week[];
-}
-
-async function activateWeek(weekId: string) {
-  await requireAdmin();
-
-  // First set is_active to true for the week
-  const { data: updatedWeek, error: weekError } = await supabaseAdmin
-    .from("Week")
-    .update({ is_active: true })
-    .eq("id", weekId)
-    .select();
-
-  if (weekError) {
-    console.error("Error activating week:", weekError);
-    return null;
-  }
-
-  const activatedWeeks = updatedWeek as Week[];
-
-  // A week going active is another way it "opens up" for submissions, same as
-  // being created active in upsertWeeks — so it should get the same auto-fill.
-  const applied = await applyTemplatesToNewWeeks(activatedWeeks);
-
-  after(async () => {
-    for (const { email, week_id, week_label } of applied) {
-      try {
-        await notifyTemplateApplied({ email, weekId: week_id, weekLabel: week_label });
-      } catch (e) {
-        console.error("Template-applied notification failed:", e);
-      }
-    }
-  });
-
-  return activatedWeeks;
 }
 
 /**
@@ -224,7 +193,7 @@ async function insertWeeks(weeks: Omit<Week, "is_active">[]) {
   return data as Week[];
 }
 
-// Upsert version - inserts or updates if already exists
+/** Opens weeks for students: creates them, or reopens the ones that exist. */
 async function upsertWeeks(weeks: Omit<Week, "is_active">[]) {
   await requireAdmin();
 
@@ -248,19 +217,12 @@ async function upsertWeeks(weeks: Omit<Week, "is_active">[]) {
 
   const createdWeeks = data as Week[];
 
-  // The admin UI only offers weeks that don't already exist in the DB (see
-  // generateWeeksList filtering in app/(admin)/admin/page.tsx), so every week
-  // reaching this upsert is genuinely new — safe to auto-fill from templates.
+  // Skips everyone who already sent availability, so reopening is safe too.
   const applied = await applyTemplatesToNewWeeks(createdWeeks);
 
   after(async () => {
-    for (const { email, week_id, week_label } of applied) {
-      try {
-        await notifyTemplateApplied({ email, weekId: week_id, weekLabel: week_label });
-      } catch (e) {
-        console.error("Template-applied notification failed:", e);
-      }
-    }
+    await tellTemplateApplied(applied);
+    await tellWeeksOpen(createdWeeks);
   });
 
   return createdWeeks;
@@ -388,6 +350,129 @@ async function applyTemplateToOpenWeeks(
   return fillMissingAvailabilityFromTemplates(activeWeeks as Week[], [template]);
 }
 
+/** One message per person, also when several weeks were filled in at once. */
+async function tellTemplateApplied(applied: TemplateFillResult[]) {
+  const weeksOf = new Map<string, string[]>();
+  for (const { email, week_label } of applied) {
+    weeksOf.set(email, [...(weeksOf.get(email) ?? []), week_label]);
+  }
+  await Promise.all(
+    [...weeksOf].map(async ([email, labels]) => {
+      try {
+        const weekLabel = listWeeks(labels);
+        const { unreached } = await notifyPeople([email], "template", {
+          title: `${weekLabel} filled in for you`,
+          body: "Your template was used. Check it and change it if needed.",
+          url: "/dashboard",
+          tag: "template",
+        });
+        if (unreached.length > 0) await notifyTemplateApplied({ email, weekLabel });
+      } catch (e) {
+        console.error("Template-applied notification failed:", e);
+      }
+    }),
+  );
+}
+
+/** Tells students which of the weeks that just opened still need their reply. */
+async function tellWeeksOpen(weeks: Week[]) {
+  const upcoming = weeks
+    .filter((week) => weeksFromNow(week) >= 0)
+    .sort((a, b) => weeksFromNow(a) - weeksFromNow(b));
+  if (upcoming.length === 0) return;
+  try {
+    const missing = await studentsWithoutReply(upcoming.map((week) => week.id));
+    // Everyone missing the same weeks gets the same message.
+    const groups = new Map<string, string[]>();
+    for (const [email, weekIds] of missing) {
+      const labels = upcoming.filter((w) => weekIds.includes(w.id)).map((w) => w.week_label);
+      if (labels.length > 0) {
+        groups.set(listWeeks(labels), [...(groups.get(listWeeks(labels)) ?? []), email]);
+      }
+    }
+    await Promise.all(
+      [...groups].map(([weekLabels, emails]) =>
+        notifyPeople(emails, "weeks", {
+          title: `${weekLabels} ${weekLabels.includes(" and ") ? "are" : "is"} open`,
+          body: "Send in when you can work.",
+          url: "/dashboard",
+          tag: "weeks",
+        }),
+      ),
+    );
+  } catch (e) {
+    console.error("Weeks-open notification failed:", e);
+  }
+}
+
+/** Approved students, each with the given weeks they haven't replied to. */
+async function studentsWithoutReply(weekIds: string[]): Promise<Map<string, string[]>> {
+  const [students, replies] = await Promise.all([
+    supabaseAdmin.from("User").select("email").eq("allowed", true).eq("role_name", "student"),
+    supabaseAdmin.from("Availability").select("email, week_id").in("week_id", weekIds),
+  ]);
+  if (students.error) throw new Error(students.error.message);
+  if (replies.error) throw new Error(replies.error.message);
+  const replied = new Set(replies.data.map((r) => `${r.week_id}|${r.email}`));
+  return new Map(
+    students.data.map(({ email }) => [
+      email as string,
+      weekIds.filter((id) => !replied.has(`${id}|${email}`)),
+    ]),
+  );
+}
+
+/** Students who get a notification when the manager reminds them. */
+async function getRemindableStudents(): Promise<string[]> {
+  await requireAdmin();
+  const { data, error } = await supabaseAdmin
+    .from("User")
+    .select("email")
+    .eq("allowed", true)
+    .eq("role_name", "student");
+  if (error) throw new Error(error.message);
+  return reachableFor(
+    data.map((u) => u.email as string),
+    "reminder",
+  );
+}
+
+/** Reminds students who haven't replied for an open week. Returns how many it reached. */
+async function remindStudents(weekId: string): Promise<{ reached: number; remindedAt: string }> {
+  await requireAdmin();
+
+  const { data: week, error } = await supabaseAdmin
+    .from("Week")
+    .select("*")
+    .eq("id", weekId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!week || !week.is_active) throw new Error("This week is not open for students.");
+
+  const missing = await studentsWithoutReply([weekId]);
+  const { reached } = await notifyPeople(
+    [...missing].filter(([, weeks]) => weeks.length > 0).map(([email]) => email),
+    "reminder",
+    {
+      title: `Reminder: ${week.week_label}`,
+      body: "Your manager is waiting for your availability.",
+      url: "/dashboard",
+      tag: `reminder-${weekId}`,
+    },
+  );
+
+  const remindedAt = new Date().toISOString();
+  if (reached.length > 0) {
+    const { error: saveError } = await supabaseAdmin
+      .from("Week")
+      .update({ reminded_at: remindedAt })
+      .eq("id", weekId);
+    // The reminder is out; not remembering when must not look like a failure.
+    if (saveError) console.error("Error saving reminder time:", saveError.message);
+  }
+  return { reached: reached.length, remindedAt };
+}
+
 async function getMyAvailabilityTemplate() {
   const { email } = await requireUser();
 
@@ -425,15 +510,7 @@ async function saveAvailabilityTemplate(template: AvailabilityTemplate) {
   if (record.is_enabled) {
     const applied = await applyTemplateToOpenWeeks(record);
 
-    after(async () => {
-      for (const { email: recipient, week_id, week_label } of applied) {
-        try {
-          await notifyTemplateApplied({ email: recipient, weekId: week_id, weekLabel: week_label });
-        } catch (e) {
-          console.error("Template-applied notification failed:", e);
-        }
-      }
-    });
+    after(() => tellTemplateApplied(applied));
   }
 
   return data as AvailabilityTemplate[];
@@ -517,15 +594,129 @@ function fromRecordToShifts(shifts: Record<string, Record<string, ShiftAssignmen
   return result;
 }
 
-async function insertShift(shifts: Record<string, Record<string, ShiftAssignment>>) {
+/** The week and its saved shifts, by the dates the week covers. */
+async function getWeekWithShifts(weekId: string): Promise<{ week: Week; shifts: Shift[] }> {
+  const { data: week, error } = await supabaseAdmin
+    .from("Week")
+    .select("*")
+    .eq("id", weekId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!week) throw new Error("Unknown week.");
+
+  const { data: shifts, error: shiftsError } = await supabaseAdmin
+    .from("shifts")
+    .select("*")
+    .in("shift_date", datesOfWeek(week as Week));
+  if (shiftsError) throw new Error(shiftsError.message);
+  return { week: week as Week, shifts: shifts as Shift[] };
+}
+
+async function deleteShifts(shifts: Pick<Shift, "id">[]) {
+  if (shifts.length === 0) return;
+  const { error } = await supabaseAdmin
+    .from("shifts")
+    .delete()
+    .in(
+      "id",
+      shifts.map((s) => s.id),
+    );
+  if (error) throw new Error(error.message);
+}
+
+const todayInBrussels = () => formatInTimeZone(new Date(), "Europe/Brussels", "yyyy-MM-dd");
+
+/**
+ * Replaces a week's shifts. Students see them once the week is published; from
+ * then on every save is visible at once. Returns when the week was published and
+ * how many people got new or changed shifts because of this.
+ */
+async function saveWeekSchedule(
+  weekId: string,
+  assignments: Record<string, Record<string, ShiftAssignment>>,
+  publish: boolean,
+): Promise<{ publishedAt: string | null; changedPeople: number }> {
   await requireAdmin();
 
-  const result = fromRecordToShifts(shifts);
-  const { data, error } = await supabaseAdmin.from("shifts").insert(result).select();
+  const { week, shifts: before } = await getWeekWithShifts(weekId);
+  const next = fromRecordToShifts(assignments);
+  const dates = datesOfWeek(week);
+  if (next.some((s) => !dates.includes(s.shift_date))) {
+    throw new Error("A shift falls outside this week.");
+  }
 
+  // New rows go in before the old ones go out, so a failure never loses the week.
+  if (next.length > 0) {
+    const { data: added, error } = await supabaseAdmin.from("shifts").insert(next).select("id");
+    if (error) throw new Error(error.message);
+    try {
+      await deleteShifts(before);
+    } catch (e) {
+      await deleteShifts(added as Pick<Shift, "id">[]);
+      throw e;
+    }
+  } else {
+    await deleteShifts(before);
+  }
+
+  const wasPublished = !!week.published_at;
+  if (!wasPublished && !publish) return { publishedAt: null, changedPeople: 0 };
+
+  const publishedAt = week.published_at ?? new Date().toISOString();
+  if (!wasPublished) {
+    const { error } = await supabaseAdmin
+      .from("Week")
+      .update({ published_at: publishedAt })
+      .eq("id", weekId);
+    if (error) throw new Error(error.message);
+  }
+
+  // Nobody saw the draft, so on the first publish every shift is new.
+  const people = peopleWithChanges(wasPublished ? before : [], next, todayInBrussels());
+  after(async () => {
+    try {
+      await notifyPeople(people, "shifts", {
+        title: wasPublished
+          ? `Your shifts for ${week.week_label} have changed`
+          : `Your shifts for ${week.week_label} are ready`,
+        body: "Tap to see your planning.",
+        url: `/planning/${weekId}`,
+        tag: `shifts-${weekId}`,
+      });
+    } catch (e) {
+      console.error("Shift notification failed:", e);
+    }
+  });
+  return { publishedAt, changedPeople: people.length };
+}
+
+/** Deletes a week's shifts and makes it a draft again. */
+async function clearWeekSchedule(weekId: string) {
+  await requireAdmin();
+
+  const { week, shifts } = await getWeekWithShifts(weekId);
+  await deleteShifts(shifts);
+  if (!week.published_at) return;
+
+  const { error } = await supabaseAdmin
+    .from("Week")
+    .update({ published_at: null })
+    .eq("id", weekId);
   if (error) throw new Error(error.message);
 
-  return data;
+  const people = peopleWithChanges(shifts, [], todayInBrussels());
+  after(async () => {
+    try {
+      await notifyPeople(people, "shifts", {
+        title: `Your shifts for ${week.week_label} were removed`,
+        body: "Your manager is planning this week again.",
+        url: `/planning/${weekId}`,
+        tag: `shifts-${weekId}`,
+      });
+    } catch (e) {
+      console.error("Shift notification failed:", e);
+    }
+  });
 }
 
 async function getAllShifts() {
@@ -534,16 +725,6 @@ async function getAllShifts() {
   return fetchAllRows<Shift>((from, to) =>
     supabaseAdmin.from("shifts").select("*").order("id").range(from, to),
   );
-}
-
-async function clearShifts(shifts: Shift[]) {
-  await requireAdmin();
-
-  const shiftIds = shifts.map((s) => s.id);
-
-  const { error } = await supabaseAdmin.from("shifts").delete().in("id", shiftIds);
-
-  if (error) throw new Error(error.message);
 }
 
 async function updateAvailability(availability: Availability) {
@@ -739,7 +920,13 @@ async function setWeekAccess(weekId: string, emails: string[]): Promise<string[]
     // Tell the newly-added people their week was reopened. Fails soft — a
     // broken mail pipeline must never cost us the grant itself.
     after(async () => {
-      for (const email of toAdd) {
+      const { unreached } = await notifyPeople(toAdd, "weeks", {
+        title: `${week.week_label} is open for you`,
+        body: "You can send or change your availability again.",
+        url: "/dashboard",
+        tag: "weeks",
+      });
+      for (const email of unreached) {
         try {
           await notifyWeekOpened({ email, weekId, weekLabel: week.week_label });
         } catch (e) {
@@ -1162,8 +1349,7 @@ async function getPlanningPageData(weekKey?: string) {
   // call this check too, but the function must not rely on its callers.
   const viewer = await requireUser();
 
-  const { getWeekStartDate, findWeekByKey, pickDefaultWeek } = await import("@/help_functions");
-  const { addDays, format } = await import("date-fns");
+  const { findWeekByKey, pickDefaultWeek } = await import("@/help_functions");
 
   // 1. Fetch all weeks for navigation, sorted chronologically
   const { data: allWeeksData, error: weeksError } = await supabaseAdmin
@@ -1185,17 +1371,17 @@ async function getPlanningPageData(weekKey?: string) {
   if (!week) return null;
 
   // 3. Build the 7 date strings for this week
-  const start = getWeekStartDate(week.week_number, week.year);
-  const weekDates = Array.from({ length: 7 }, (_, i) => format(addDays(start, i), "yyyy-MM-dd"));
+  const weekDates = datesOfWeek(week);
 
-  // 4. Fetch shifts for those dates
+  // 4. Fetch shifts for those dates. A draft is for managers only.
   const { data: shiftsData, error: shiftsError } = await supabaseAdmin
     .from("shifts")
     .select("*")
     .in("shift_date", weekDates);
 
   if (shiftsError) throw new Error(shiftsError.message);
-  const shifts = hideAbsenceReasons((shiftsData ?? []) as Shift[], viewer);
+  const canSee = !!week.published_at || viewer.role === "admin";
+  const shifts = canSee ? hideAbsenceReasons((shiftsData ?? []) as Shift[], viewer) : [];
 
   // 5. Fetch users that appear in those shifts
   const emails = [...new Set(shifts.map((s) => s.email))];
@@ -1400,11 +1586,12 @@ export {
   getAllAvailability,
   getRepliesByWeek,
   deactivateWeek,
-  activateWeek,
   getAllStoresFromRegion,
-  insertShift,
+  saveWeekSchedule,
+  clearWeekSchedule,
+  getRemindableStudents,
+  remindStudents,
   getAllShifts,
-  clearShifts,
   changeNickname,
   createEmployee,
   getStoresForApp,

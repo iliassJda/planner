@@ -22,7 +22,7 @@ import { User } from "@/types";
 import Image from "next/image";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { logout } from "@/action/authentication";
+import { logoutHere } from "@/components/logout-button";
 import { confirmLeave } from "@/hooks/use-unsaved-changes";
 
 export function NavUser({ user }: { user: User }) {
@@ -77,7 +77,7 @@ export function NavUser({ user }: { user: User }) {
 							Switch theme
 						</DropdownMenuItem>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem onClick={() => confirmLeave() && logout()}>
+						<DropdownMenuItem onClick={() => confirmLeave() && logoutHere()}>
 							<LogOut />
 							Log out
 						</DropdownMenuItem>

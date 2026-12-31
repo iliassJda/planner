@@ -186,6 +186,12 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
       </header>
 
       <main className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6">
+        {!week.published_at && viewer.role === "admin" && shifts.length > 0 && (
+          <p className="rounded-xl border bg-muted px-4 py-3 text-sm">
+            This is a draft. Only managers can see it until it is published.
+          </p>
+        )}
+
         {shifts.length === 0 && (
           <p className="py-16 text-center text-sm text-muted-foreground">
             No schedule for this week{weeksFromNow(week) >= 0 && " yet"}.

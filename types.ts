@@ -26,6 +26,10 @@ type Week = {
 	year: number;
 	week_label: string;
 	is_active: boolean;
+	/** Students see the week's shifts once this is set; until then it is a draft. */
+	published_at?: string | null;
+	/** When students without a reply were last reminded. */
+	reminded_at?: string | null;
 	// created_at: string;
 };
 

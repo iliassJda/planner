@@ -51,6 +51,7 @@ import {
 } from "@/help_functions";
 import ClosedWeekNote from "@/components/closed-week-note";
 import AvailabilityForm from "@/components/availability-form";
+import NotificationHint from "@/components/notification-hint";
 import { format, addDays, getISOWeek } from "date-fns";
 
 import { getInitials } from "@/help_functions";
@@ -506,6 +507,8 @@ export default function Dashboard() {
           </p>
         </div>
       </div>
+
+      <NotificationHint />
 
       {/* Weeks still to fill in: the reason students open the app, so always first */}
       <div>

@@ -10,6 +10,10 @@ const userData = {
 			title: "Planning",
 			url: "/planning",
 		},
+		{
+			title: "Settings",
+			url: "/settings",
+		},
 	],
 };
 
