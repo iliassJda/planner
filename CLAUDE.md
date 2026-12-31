@@ -32,6 +32,7 @@ Required in `.env.local`:
 | `RESEND_API_KEY`                        | Resend API key for new-ticket email notifications (server-only). Unset disables sending |
 | `SUPPORT_FROM_EMAIL`                    | From-address for those emails, on a Resend-verified domain |
 | `APP_URL`                               | Optional. Absolute base URL used for links inside emails. Falls back to `VERCEL_PROJECT_PRODUCTION_URL`, then `http://localhost:3000` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Key pair for phone and browser notifications (`npx web-push generate-vapid-keys`; the private one is server-only). Unset turns notifications off. Changing them means everyone has to turn notifications on again |
 
 ## Architecture
 
@@ -63,6 +64,7 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 | `/login`                   | Google OAuth sign-in                                                  |
 | `/(user)/dashboard`        | Students submit/edit their weekly availability                        |
 | `/(user)/planning`         | Students view their published schedule                                |
+| `/(user)/settings`         | Notifications, install steps, calendar link, appearance, log out      |
 | `/(admin)/admin`           | Upcoming weeks (next week first): replies, open/close for students, link to plan |
 | `/(admin)/admin/maker`     | Weekly shift planner (click a day to edit) + AI generation; opens on next week, or `?week={id}` |
 | `/(admin)/admin/all-users` | Approve users, change roles, assign stores and timetables              |
@@ -74,7 +76,9 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 
 All database access goes through `action/supabase.ts` using `supabaseAdmin` (`utils/supabase/admin.ts`), which is a Supabase client created with the **service role key** — it bypasses Row Level Security entirely. Never use this client on the client side.
 
-Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`, `shift_slot` (hours per time slot; defaults in `lib/shift-slots.ts`).
+Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`, `shift_slot` (hours per time slot; defaults in `lib/shift-slots.ts`), `push_subscription` (devices with notifications on), `notification_setting` (kinds someone turned off).
+
+**Draft and publish**: students (planning page, calendar feed) only see a week's shifts once `Week.published_at` is set. Always write shifts through `saveWeekSchedule`, which also notifies the people whose shifts changed. Notifications go through `notifyPeople` in `lib/push.ts`.
 
 **Week ID format**: `"{year}-{weekNumber}"` (e.g., `"2025-42"`). This string is used as the primary key in the `Week` table and as a foreign key in `Availability`.
 

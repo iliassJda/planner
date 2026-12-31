@@ -172,7 +172,7 @@ export async function notifyWeekOpened(input: WeekOpenedInput): Promise<void> {
 
 type TemplateAppliedInput = {
 	email: string;
-	weekId: string;
+	/** One week, or several joined: "Week 5 and Week 6". */
 	weekLabel: string;
 };
 

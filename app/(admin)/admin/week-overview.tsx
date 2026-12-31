@@ -79,6 +79,11 @@ function Replies({ info, onShowMissing }: Pick<Props, "info" | "onShowMissing">)
 	);
 }
 
+function Published({ week }: { week: Week }) {
+	if (!week.published_at) return null;
+	return <p className="text-xs text-emerald-700 dark:text-emerald-400">Schedule published</p>;
+}
+
 function OpenFor({ names }: { names: string[] }) {
 	if (names.length === 0) return null;
 	return (
@@ -178,6 +183,7 @@ export function WeekCard({ info, ...actions }: Props) {
 					</>
 				)}
 				<OpenFor names={info.openFor} />
+				<Published week={week} />
 			</div>
 			<div className="mt-auto flex items-center gap-2">
 				{status !== "new" && <PlanLink week={week} label="Plan" />}
@@ -208,6 +214,7 @@ export function WeekRow({ info, past, ...actions }: Props & { past?: boolean }) 
 				{(!past || status === "open") && <Status status={status} />}
 				{!past && <Replies info={info} onShowMissing={actions.onShowMissing} />}
 				<OpenFor names={info.openFor} />
+				{!past && <Published week={week} />}
 			</div>
 			<div className="flex items-center gap-2">
 				{status !== "new" && <PlanLink week={week} label={past ? "View" : "Plan"} quiet />}

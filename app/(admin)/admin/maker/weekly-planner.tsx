@@ -36,9 +36,9 @@ import {
 	getAllAvailability,
 	getAllUsers,
 	getAllStoresFromRegion,
-	insertShift,
+	saveWeekSchedule,
 	getAllShifts,
-	clearShifts,
+	clearWeekSchedule,
 	getTimetablesForUsers,
 	getAiUsageToday,
 	getShiftSlots,
@@ -47,6 +47,7 @@ import { addDays, format } from "date-fns";
 import {
 	RefreshCw,
 	Save,
+	Send,
 	Trash2,
 	CalendarPlus,
 	X,
@@ -171,6 +172,7 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 	const [dbShifts, setDbShifts] = useState<Shift[]>([]);
 	const [isSaving, setIsSaving] = useState(false);
 	const [isClearing, setIsClearing] = useState(false);
+	const [publishDialogOpen, setPublishDialogOpen] = useState(false);
 
 	// Shift dialog
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -202,6 +204,9 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 				: `${window.location.origin}/planning`;
 		navigator.clipboard.writeText(url).then(() => {
 			setLinkCopied(true);
+			if (weekObj && !weekObj.published_at) {
+				toast.info("Students can't see this week until you publish it.");
+			}
 			setTimeout(() => setLinkCopied(false), 2000);
 		});
 	};
@@ -334,6 +339,11 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 	const weekDayKeys = weekDays.map((d) => format(d, "yyyy-MM-dd"));
 
 	const isDirty = unsavedWeekIds.includes(currentWeekId);
+	const isPublished = !!weekObj?.published_at;
+	const setPublishedAt = (weekId: string, publishedAt: string | null) =>
+		setWeeks((prev) =>
+			prev.map((w) => (w.id === weekId ? { ...w, published_at: publishedAt } : w)),
+		);
 	const otherUnsavedWeeks = weeks.filter(
 		(w) => w.id !== currentWeekId && unsavedWeekIds.includes(w.id),
 	);
@@ -663,18 +673,10 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 		setDialogOpen(false);
 	};
 
-	const handleSaveSchedule = async () => {
-		// Full-replace: clear every DB row that existed for this week (including
-		// ones removed locally this session), then re-insert what remains.
-		const existingDbShifts = dbShifts.filter((s) => weekDayKeys.includes(s.shift_date) && s.id > 0);
-		if (weekShifts.length === 0 && existingDbShifts.length === 0) {
-			toast.info("No shifts to save for this week.");
-			return;
-		}
+	/** Saves the week on screen. A published week stays visible, so saving it publishes. */
+	const handleSaveSchedule = async (publish: boolean) => {
 		setIsSaving(true);
 		try {
-			if (existingDbShifts.length > 0) await clearShifts(existingDbShifts);
-
 			const nested: Record<string, Record<string, ShiftAssignment>> = {};
 			weekShifts.forEach((s) => {
 				if (!nested[s.email]) nested[s.email] = {};
@@ -689,16 +691,41 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 					source: s.source ?? "manual",
 				};
 			});
-			await insertShift(nested);
-
-			applySavedWeek(currentWeekId, await getAllShifts());
-			toast.success(
-				`Schedule saved — ${weekShifts.length} shift${weekShifts.length !== 1 ? "s" : ""}`,
+			const { publishedAt, changedPeople } = await saveWeekSchedule(
+				currentWeekId,
+				nested,
+				publish,
 			);
+			setPublishedAt(currentWeekId, publishedAt);
+			applySavedWeek(currentWeekId, await getAllShifts());
+
+			const people = `${changedPeople} ${changedPeople === 1 ? "person" : "people"}`;
+			if (!publishedAt) {
+				toast.success("Draft saved", { description: "Students can't see it yet." });
+			} else if (isPublished) {
+				toast.success("Changes published", {
+					description:
+						changedPeople > 0
+							? `${people} with changed shifts will be notified, if they turned that on.`
+							: "Nobody's coming shifts changed, so nobody is notified.",
+				});
+			} else {
+				toast.success(`${currentWeek} published`, {
+					description:
+						changedPeople > 0
+							? `${people} with shifts will be notified, if they turned that on.`
+							: undefined,
+				});
+			}
 		} catch {
-			toast.error("Could not save schedule. Please try again.");
+			toast.error(
+				publish
+					? "Could not publish. Please try again."
+					: "Could not save the draft. Please try again.",
+			);
 		} finally {
 			setIsSaving(false);
+			setPublishDialogOpen(false);
 		}
 	};
 
@@ -711,7 +738,8 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 		}
 		setIsClearing(true);
 		try {
-			if (existingDbShifts.length > 0) await clearShifts(existingDbShifts);
+			if (existingDbShifts.length > 0 || isPublished) await clearWeekSchedule(currentWeekId);
+			setPublishedAt(currentWeekId, null);
 			applySavedWeek(currentWeekId, await getAllShifts());
 			toast.success(`Cleared all shifts for ${currentWeek}`);
 		} catch {
@@ -952,6 +980,18 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 							{weekShifts.length} shift{weekShifts.length !== 1 ? "s" : ""} planned
 						</span>
 					)}
+					{weekObj && (weekHasDbShifts || isPublished) && (
+						<span
+							className={cn(
+								"whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium",
+								isPublished
+									? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+									: "bg-muted text-muted-foreground",
+							)}
+						>
+							{isPublished ? "Published" : "Draft"}
+						</span>
+					)}
 					{(isDirty || otherUnsavedWeeks.length > 0) && (
 						<span className="text-xs font-medium text-amber-600 dark:text-amber-400">
 							{isDirty
@@ -1075,15 +1115,28 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 						<Trash2 className="h-3.5 w-3.5 2xl:mr-1.5" />
 						<span className="hidden 2xl:inline">Clear week</span>
 					</Button>
+					{!isPublished && (
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => handleSaveSchedule(false)}
+							disabled={!isDirty || currentWeek === "null" || isBusy}
+						>
+							<Save className="h-3.5 w-3.5 mr-1.5" />
+							{isSaving && !publishDialogOpen ? "Saving…" : "Save draft"}
+						</Button>
+					)}
 					<Button
 						size="sm"
-						onClick={handleSaveSchedule}
+						onClick={() => (isPublished ? handleSaveSchedule(true) : setPublishDialogOpen(true))}
 						disabled={
-							(weekShifts.length === 0 && !weekHasDbShifts) || currentWeek === "null" || isBusy
+							(isPublished ? !isDirty : weekShifts.length === 0) ||
+							currentWeek === "null" ||
+							isBusy
 						}
 					>
-						<Save className="h-3.5 w-3.5 mr-1.5" />
-						{isSaving ? "Saving…" : "Save schedule"}
+						<Send className="h-3.5 w-3.5 mr-1.5" />
+						{!isPublished ? "Publish" : isSaving ? "Publishing…" : "Publish changes"}
 					</Button>
 				</div>
 			</div>
@@ -1829,6 +1882,35 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 				/>
 			)}
 
+			{/* ── Publish confirmation dialog ───────────────────────────────── */}
+			<Dialog
+				open={publishDialogOpen}
+				onOpenChange={(open) => !isSaving && setPublishDialogOpen(open)}
+			>
+				<DialogContent className="max-w-sm">
+					<DialogHeader>
+						<DialogTitle>Publish {currentWeek}?</DialogTitle>
+						<DialogDescription>
+							Everyone on the team can see the week, and people with a shift get a notification
+							if they turned that on. You can still change it afterwards.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => setPublishDialogOpen(false)}
+							disabled={isSaving}
+						>
+							Cancel
+						</Button>
+						<Button size="sm" onClick={() => handleSaveSchedule(true)} disabled={isSaving}>
+							{isSaving ? "Publishing…" : "Publish"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
 			{/* ── Clear confirmation dialog ─────────────────────────────────── */}
 			<Dialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
 				<DialogContent className="max-w-sm">
@@ -1840,6 +1922,8 @@ export default function WeeklyPlanner({ initialWeekId }: { initialWeekId?: strin
 								{weekShifts.length} shift{weekShifts.length !== 1 ? "s" : ""}
 							</strong>{" "}
 							for <strong>{currentWeek}</strong>. This cannot be undone.
+							{isPublished &&
+								" Students can see this week now. It becomes a draft again, and everyone with a coming shift is notified, if they turned that on."}
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>

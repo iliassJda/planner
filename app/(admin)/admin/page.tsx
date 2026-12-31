@@ -16,7 +16,7 @@ import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Week, User } from "@/types";
 import { displayEmail, getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
-import { getISOWeek, getISOWeekYear, addWeeks } from "date-fns";
+import { getISOWeek, getISOWeekYear, addWeeks, format } from "date-fns";
 
 import {
 	getAllWeeks,
@@ -25,7 +25,8 @@ import {
 	upsertWeeks,
 	deleteWeek,
 	deactivateWeek,
-	activateWeek,
+	getRemindableStudents,
+	remindStudents,
 	getWeekAccess,
 	getAllWeekAccess,
 	setWeekAccess,
@@ -72,6 +73,9 @@ export default function AdminPage() {
 	const [confirmDelete, setConfirmDelete] = useState<Week | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [missingWeek, setMissingWeek] = useState<WeekInfo | null>(null);
+	// Students a reminder can reach; null while loading or when that failed.
+	const [remindable, setRemindable] = useState<string[] | null>(null);
+	const [reminding, setReminding] = useState(false);
 
 	// week_id -> emails individually granted access.
 	const [weekAccessMap, setWeekAccessMap] = useState<Record<string, string[]>>({});
@@ -103,6 +107,39 @@ export default function AdminPage() {
 		setReplies(replyMap);
 		setLoading(false);
 	};
+
+	function showMissing(info: WeekInfo) {
+		setMissingWeek(info);
+		setRemindable(null);
+		if (info.status !== "open") return;
+		getRemindableStudents()
+			.then(setRemindable)
+			.catch((error) => {
+				console.error("Error loading who gets reminders:", error);
+				toast.error("Couldn't load who has notifications on");
+			});
+	}
+
+	async function handleRemind(week: Week) {
+		setReminding(true);
+		try {
+			const { reached, remindedAt } = await remindStudents(week.id);
+			if (reached === 0) {
+				toast.error("The reminder didn't reach anyone. Please try again later.");
+				return;
+			}
+			toast.success(`Reminder sent to ${reached} ${reached === 1 ? "student" : "students"}`);
+			setWeeks((prev) =>
+				prev.map((w) => (w.id === week.id ? { ...w, reminded_at: remindedAt } : w)),
+			);
+			setMissingWeek(null);
+		} catch (error) {
+			console.error("Error sending reminder:", error);
+			toast.error("Couldn't send the reminder");
+		} finally {
+			setReminding(false);
+		}
+	}
 
 	// Display name for an email, falling back to the email itself.
 	const displayName = (email: string) => {
@@ -241,15 +278,8 @@ export default function AdminPage() {
 
 	const openWeeks = (list: Week[]) =>
 		run(
-			async () => {
-				const isSaved = (week: Week) => weeks.some((w) => w.id === week.id);
-				const fresh = list.filter((w) => !isSaved(w));
-				if (fresh.length > 0 && !(await upsertWeeks(fresh))) return false;
-				for (const week of list.filter(isSaved)) {
-					if (!(await activateWeek(week.id))) return false;
-				}
-				return true;
-			},
+			// All at once, so students get one message about every week that opened.
+			() => upsertWeeks(list),
 			`${weekNames(list)} opened for students`,
 			`Couldn't open ${weekNames(list)}`,
 		);
@@ -258,12 +288,14 @@ export default function AdminPage() {
 		return <AdminSkeleton />;
 	}
 
+	const canRemind = (missingWeek?.missing ?? []).filter((s) => remindable?.includes(s.email));
+
 	const actions = {
 		onOpen: (week: Week) => setConfirmOpen([week]),
 		onClose: setConfirmClose,
 		onDelete: setConfirmDelete,
 		onAccess: openAccessDialog,
-		onShowMissing: setMissingWeek,
+		onShowMissing: showMissing,
 	};
 
 	return (
@@ -360,6 +392,8 @@ export default function AdminPage() {
 						</DialogTitle>
 						<DialogDescription>
 							Students who haven&apos;t sent their availability for this week.
+							{missingWeek?.week.reminded_at &&
+								` Last reminded ${format(new Date(missingWeek.week.reminded_at), "EEEE d MMMM, HH:mm")}.`}
 						</DialogDescription>
 					</DialogHeader>
 					<ul className="max-h-80 space-y-1 overflow-y-auto">
@@ -377,9 +411,33 @@ export default function AdminPage() {
 									</p>
 									<p className="truncate text-xs text-muted-foreground">{displayEmail(student.email)}</p>
 								</div>
+								{remindable && !remindable.includes(student.email) && (
+									<span className="ml-auto shrink-0 text-xs text-muted-foreground">
+										No notifications
+									</span>
+								)}
 							</li>
 						))}
 					</ul>
+					{missingWeek?.status === "open" && remindable && (
+						<DialogFooter className="items-center gap-3 sm:justify-between">
+							<p className="text-sm text-muted-foreground">
+								{canRemind.length === 0
+									? "None of them have notifications on, so a reminder can't reach them."
+									: canRemind.length < (missingWeek.missing?.length ?? 0)
+										? "Only reaches students with notifications on."
+										: "Everyone here gets the notification."}
+							</p>
+							<Button
+								disabled={reminding || canRemind.length === 0}
+								onClick={() => handleRemind(missingWeek.week)}
+							>
+								{reminding
+									? "Sending…"
+									: `Remind ${canRemind.length} ${canRemind.length === 1 ? "student" : "students"}`}
+							</Button>
+						</DialogFooter>
+					)}
 				</DialogContent>
 			</Dialog>
 
@@ -392,8 +450,8 @@ export default function AdminPage() {
 							{confirmOpen && confirmOpen.length > 1 && (
 								<>Weeks {confirmOpen.map((w) => w.week_number).join(", ")}. </>
 							)}
-							All students can send their availability. Those with a saved template are filled in
-							automatically and get a notification.
+							All students can send their availability, and get a notification if they turned that
+							on. Those with a saved template are filled in automatically.
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>
@@ -481,7 +539,7 @@ export default function AdminPage() {
 						</DialogTitle>
 						<DialogDescription>
 							These students can submit and edit their availability for this week even though
-							it is closed for everyone else. They&apos;ll be emailed when added.
+							it is closed for everyone else. They get a notification or an email.
 						</DialogDescription>
 					</DialogHeader>
 
