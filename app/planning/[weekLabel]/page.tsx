@@ -19,6 +19,7 @@ import { ChevronLeft, ChevronRight, Home } from "lucide-react";
 import type { Shift, Store, User, Week } from "@/types";
 import { cn } from "@/lib/utils";
 import IcalSubscribeButton from "@/components/ical-subscribe-button";
+import DeveloperShortcut from "@/components/developer-shortcut";
 import ClosedWeekNote from "@/components/closed-week-note";
 
 // ── Store colours ─────────────────────────────────────────────────────────────
@@ -158,6 +159,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
 
   return (
     <div className="min-h-screen bg-background">
+      <DeveloperShortcut />
       {/* Header */}
       <header className="border-b bg-card px-4 pb-4 pt-2 sm:px-6">
         <div className="mx-auto max-w-5xl space-y-2">

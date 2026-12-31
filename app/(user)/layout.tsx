@@ -17,6 +17,7 @@ import React from "react";
 
 import { getAllowData } from "@/action/supabase";
 import Restricted from "@/components/access-restricted";
+import DeveloperShortcut from "@/components/developer-shortcut";
 
 export default async function RootLayout({
 	children,
@@ -77,6 +78,7 @@ export default async function RootLayout({
 					</header>
 					<div className="flex flex-1 flex-col gap-4 p-4">{children}</div>
 				</SidebarInset>
+				<DeveloperShortcut />
 			</UserProvider>
 		</SidebarProvider>
 	);

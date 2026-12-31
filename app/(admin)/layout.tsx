@@ -15,8 +15,9 @@ import UserProvider from "@/provider/user-provider";
 import React from "react";
 // import Link from "next/link";
 
-import { getAllowData } from "@/action/supabase";
+import { getAllowData, getNotifications } from "@/action/supabase";
 import Restricted from "@/components/access-restricted";
+import DeveloperShortcut from "@/components/developer-shortcut";
 import NotificationBell from "@/components/notification-bell";
 
 export default async function RootLayout({
@@ -65,12 +66,13 @@ export default async function RootLayout({
 							<Separator orientation="vertical" className="mr-2 h-4" />
 						</div>
 						<div className="flex items-center gap-1 px-3">
-							<NotificationBell />
+							<NotificationBell initial={getNotifications()} />
 							<ToggleButton />
 						</div>
 					</header>
 					<div className="flex flex-1 flex-col gap-4 p-4">{children}</div>
 				</SidebarInset>
+				<DeveloperShortcut />
 			</UserProvider>
 		</SidebarProvider>
 	);

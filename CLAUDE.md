@@ -80,6 +80,8 @@ Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notific
 
 **Draft and publish**: students (planning page, calendar feed) only see a week's shifts once `Week.published_at` is set. Always write shifts through `saveWeekSchedule`, which also notifies the people whose shifts changed. Notifications go through `notifyPeople` in `lib/push.ts`.
 
+**Loading a page**: `page.tsx` (server) checks the role and passes one un-awaited loader from `action/page-data.ts` to its client component, which reads it with `initialOrFresh` (`lib/initial-data.ts`). Don't call several server actions from an effect: the browser runs them one after another. `vercel.json` keeps the functions in Frankfurt, near the database in Zurich.
+
 **Week ID format**: `"{year}-{weekNumber}"` (e.g., `"2025-42"`). This string is used as the primary key in the `Week` table and as a foreign key in `Availability`.
 
 ### AI Schedule Generation

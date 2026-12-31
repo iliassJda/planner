@@ -1351,13 +1351,22 @@ async function getPlanningPageData(weekKey?: string) {
 
   const { findWeekByKey, pickDefaultWeek } = await import("@/help_functions");
 
-  // 1. Fetch all weeks for navigation, sorted chronologically
-  const { data: allWeeksData, error: weeksError } = await supabaseAdmin
-    .from("Week")
-    .select("*")
-    .order("year", { ascending: true })
-    .order("week_number", { ascending: true });
+  const region = process.env.APP_REGION;
+  const storeQuery = supabaseAdmin.from("store").select("*");
 
+  // 1. Fetch all weeks for navigation, sorted chronologically, and the stores
+  const [{ data: allWeeksData, error: weeksError }, { data: storesData, error: storesError }] =
+    await Promise.all([
+      supabaseAdmin
+        .from("Week")
+        .select("*")
+        .order("year", { ascending: true })
+        .order("week_number", { ascending: true }),
+      region ? storeQuery.eq("region", region) : storeQuery,
+    ]);
+
+  if (storesError) throw new Error(storesError.message);
+  const stores: Store[] = (storesData ?? []) as Store[];
   if (weeksError) throw new Error(weeksError.message);
   const allWeeks: Week[] = (allWeeksData ?? []) as Week[];
 
@@ -1404,16 +1413,7 @@ async function getPlanningPageData(weekKey?: string) {
     store_id: u.store_id ?? null,
   })) as User[];
 
-  // 6. Fetch stores
-  const region = process.env.APP_REGION;
-  const storeQuery = region
-    ? supabaseAdmin.from("store").select("*").eq("region", region)
-    : supabaseAdmin.from("store").select("*");
-  const { data: storesData, error: storesError } = await storeQuery;
-  if (storesError) throw new Error(storesError.message);
-  const stores: Store[] = (storesData ?? []) as Store[];
-
-  // 7. Compute prev/next week labels for navigation
+  // 6. Compute prev/next week labels for navigation
   const currentIdx = allWeeks.findIndex((w) => w.id === week!.id);
   const prevWeek = currentIdx > 0 ? allWeeks[currentIdx - 1] : null;
   const nextWeek = currentIdx < allWeeks.length - 1 ? allWeeks[currentIdx + 1] : null;

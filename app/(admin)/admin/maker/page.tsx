@@ -1,3 +1,5 @@
+import { loadPlanner } from "@/action/page-data";
+import { getCurrentUser } from "@/lib/auth-guards";
 import WeeklyPlanner from "./weekly-planner";
 
 /**
@@ -14,7 +16,9 @@ export default async function MakerPage({
 	searchParams: Promise<{ week?: string | string[] }>;
 }) {
 	// /admin/maker?week=2027-1 opens that week (the dashboard's Plan buttons).
-	const { week } = await searchParams;
+	const [{ week }, user] = await Promise.all([searchParams, getCurrentUser()]);
+	// The layout already tells anyone else they have no access.
+	if (user?.role !== "admin") return null;
 
 	// const isDev = process.env.NODE_ENV === "development";
 	// const betaEmails = (process.env.PLANNER_BETA_EMAILS ?? "")
@@ -28,7 +32,13 @@ export default async function MakerPage({
 	// 	isBetaUser = betaEmails.includes(session?.user?.email?.toLowerCase() ?? "");
 	// }
 
-	return <WeeklyPlanner initialWeekId={typeof week === "string" ? week : undefined} />;
+	// Not awaited: the page shows at once and the data follows in the same response.
+	return (
+		<WeeklyPlanner
+			initial={loadPlanner()}
+			initialWeekId={typeof week === "string" ? week : undefined}
+		/>
+	);
 
 	// if (isDev || isBetaUser) {
 	// 	return <WeeklyPlanner />;

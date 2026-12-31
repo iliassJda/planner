@@ -10,6 +10,7 @@ import React from "react";
 
 import { getAllowData } from "@/action/supabase";
 import Restricted from "@/components/access-restricted";
+import DeveloperShortcut from "@/components/developer-shortcut";
 
 /**
  * Support lives outside the (admin) and (user) route groups on purpose: the
@@ -62,6 +63,7 @@ export default async function SupportLayout({
 					</header>
 					<div className="flex flex-1 flex-col gap-4 p-4">{children}</div>
 				</SidebarInset>
+				<DeveloperShortcut />
 			</UserProvider>
 		</SidebarProvider>
 	);

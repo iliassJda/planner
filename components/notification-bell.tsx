@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { getNotifications, markNotificationsRead } from "@/action/supabase";
 import { createClient } from "@/utils/supabase/client";
 import { AVAILABILITY_STYLES, relativeWeekLabel, timeAgo } from "@/help_functions";
+import { initialOrFresh } from "@/lib/initial-data";
 import { openPlannerWeek } from "@/lib/open-planner-week";
 import type { AvailabilityChange, NotificationGroup } from "@/lib/notification-groups";
 import type { DayAvailability } from "@/types";
@@ -69,7 +70,11 @@ function Entry({ group, onOpen }: { group: NotificationGroup; onOpen: () => void
   );
 }
 
-export default function NotificationBell() {
+export default function NotificationBell({
+  initial,
+}: {
+  initial: Promise<NotificationGroup[]>;
+}) {
   const [groups, setGroups] = useState<NotificationGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [badge, setBadge] = useState(0);
@@ -80,10 +85,10 @@ export default function NotificationBell() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fetchGroups = getNotifications) => {
     const load = ++latestLoad.current;
     try {
-      const loaded = await getNotifications();
+      const loaded = await fetchGroups();
       // A slower, older request must not replace newer results.
       if (load !== latestLoad.current) return;
       const unread = loaded.filter((g) => !g.is_read);
@@ -104,10 +109,10 @@ export default function NotificationBell() {
 
   useEffect(() => {
     const load = async () => {
-      await refresh();
+      await refresh(() => initialOrFresh(initial, getNotifications));
     };
     load();
-  }, [refresh]);
+  }, [refresh, initial]);
 
   useEffect(() => {
     const supabase = supabaseRef.current;
@@ -177,7 +182,7 @@ export default function NotificationBell() {
           {failed && (
             <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
               Couldn&apos;t load the changes.
-              <Button variant="outline" size="sm" onClick={refresh}>
+              <Button variant="outline" size="sm" onClick={() => refresh()}>
                 Try again
               </Button>
             </div>
