@@ -37,6 +37,7 @@ import {
 	getAllShifts,
 	clearWeekSchedule,
 	getTimetablesForUsers,
+	getAiUsageToday,
 } from "@/action/supabase";
 import { loadPlanner } from "@/action/page-data";
 import { initialOrFresh } from "@/lib/initial-data";
@@ -237,6 +238,12 @@ export default function WeeklyPlanner({
 		| null
 	>(null);
 
+	const [aiUsage, setAiUsage] = useState<{ remaining: number; limit: number } | null>(null);
+	const refreshAiUsage = () => {
+		// Only information: when it can't be read, the old number stays.
+		getAiUsageToday().then(setAiUsage).catch(() => {});
+	};
+
 	// Color mode
 	const [colorMode, setColorMode] = useState(false);
 	const getStoreColor = (storeId: number): StoreColor | null => {
@@ -255,7 +262,7 @@ export default function WeeklyPlanner({
 		const fetchData = async () => {
 			setIsLoading(true);
 			try {
-				const { weeks, availability, stores, users, shifts, slots } = await initialOrFresh(
+				const { weeks, availability, stores, users, shifts, slots, aiUsage } = await initialOrFresh(
 					initial,
 					loadPlanner,
 				);
@@ -272,6 +279,7 @@ export default function WeeklyPlanner({
 				setAssignedShifts(shifts);
 				setDbShifts(shifts);
 				setShiftSlots(slots);
+				setAiUsage(aiUsage);
 			} finally {
 				setIsLoading(false);
 			}
@@ -965,6 +973,7 @@ export default function WeeklyPlanner({
 			toast.error("Could not plan the week. Please try again.");
 		} finally {
 			setIsGenerating(false);
+			refreshAiUsage();
 		}
 	};
 
@@ -1234,6 +1243,8 @@ export default function WeeklyPlanner({
 					onRequests={(requests) =>
 						setAssistant({ weekId: currentWeekId, kind: "requests", requests, picks: {} })
 					}
+					usage={aiUsage}
+					onAsked={refreshAiUsage}
 					onPlan={handlePlanWeek}
 					onPick={(key, email) =>
 						setAssistant((prev) =>
