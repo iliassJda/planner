@@ -1,7 +1,7 @@
 import type { RoleName, Shift } from "@/types";
 
 /**
- * Why someone is absent (sick, vacation, recup) is between them and the manager.
+ * Why someone is absent (sick, vacation, …) is between them and the manager.
  * Colleagues only learn that the person is not there: a row without a store.
  * A partly absent day keeps its working hours and loses the absence.
  */

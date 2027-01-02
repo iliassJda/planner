@@ -229,9 +229,14 @@ function weekLabelWithYear(week: Pick<Week, "week_label" | "year">): string {
   return `${week.week_label} · ${week.year}`;
 }
 
-/** Employees added by hand get a made-up address (see createEmployee); don't show it. */
+/** People added by name only get a made-up address (see createEmployee): they can't sign in. */
+function hasAccount(user: Pick<User, "email">): boolean {
+  return !user.email.endsWith("@employee.local");
+}
+
+/** Don't show that made-up address. */
 function displayEmail(email: string): string {
-  return email.endsWith("@employee.local") ? "No email" : email;
+  return hasAccount({ email }) ? email : "No email";
 }
 
 /** How many weeks ahead of today a week is: 0 is this week, 1 next week, -1 last week. */
@@ -403,6 +408,7 @@ export {
   pickDefaultWeek,
   pickPlanningWeek,
   weeksFromNow,
+  hasAccount,
   displayEmail,
   relativeWeekLabel,
   findWeekByKey,

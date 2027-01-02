@@ -2,6 +2,7 @@ import { format } from "date-fns";
 import type ExcelJS from "exceljs";
 import type { Shift, Store } from "@/types";
 import type { EmployeeRow } from "@/app/(admin)/admin/maker/weekly-planner";
+import { ABSENCES } from "@/lib/absences";
 import { getShiftWorkedHours, getShiftAbsenceHours } from "@/help_functions";
 
 type ExportParams = {
@@ -125,7 +126,7 @@ export async function exportWeekToExcel({
 		const row = sheet.getRow(rowNum);
 		row.height = 36;
 
-		const isFix = entry.user.role === "fix";
+		const isFix = entry.user.role !== "student";
 		const rowBg = idx % 2 === 0 ? "#ffffff" : "#f8fafc";
 		const rowFill: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: argb(rowBg) } };
 
@@ -177,13 +178,7 @@ export async function exportWeekToExcel({
 				}
 
 				if (shift.absence_type) {
-					const absenceColors = {
-						sick:     { bg: "#ffe4e6", text: "#be123c" },
-						vacation: { bg: "#dbeafe", text: "#1d4ed8" },
-						recup:    { bg: "#fef3c7", text: "#b45309" },
-					};
-					const ac = absenceColors[shift.absence_type];
-					const label = shift.absence_type === "sick" ? "Sick" : shift.absence_type === "vacation" ? "Vacances" : "Récup";
+					const { short: label, excel: ac } = ABSENCES[shift.absence_type];
 					const absHours = getShiftAbsenceHours(shift);
 
 					if (richText.length > 0) richText.push({ text: "\n" });
