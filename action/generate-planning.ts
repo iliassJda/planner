@@ -1,9 +1,9 @@
 "use server";
 
-import { GoogleGenAI } from "@google/genai";
 import type { DayAvailability, Store, Shift } from "@/types";
-import { isOtherStore, netShiftHours } from "@/help_functions";
-import { getShiftSlots, logAiGeneration } from "@/action/supabase";
+import { getShiftAbsenceHours, isOtherStore, netShiftHours } from "@/help_functions";
+import { aiLimitProblem, getShiftSlots, logAiGeneration } from "@/action/supabase";
+import { aiIsSetUp, askAi, explainAiError, firstAiModel } from "@/lib/ai";
 import {
   DEFAULT_SHIFT_SLOTS,
   SHIFT_SLOTS,
@@ -45,6 +45,12 @@ type GeneratedShift = {
   hours: number;
 };
 
+/** A shift as the model returns it, before its person number is turned into an email. */
+type AiShift = Omit<GeneratedShift, "email"> & { person: number };
+
+/** The model knows people by number, so email addresses never leave the app. */
+type PersonNumber = (email: string) => number;
+
 /**
  * Mean number of people on shift per day, measured across 87 weeks of the
  * manager's own plannings (2025–2026).
@@ -62,29 +68,6 @@ const STORE_COVERAGE: Record<string, number> = {
   Atelier: 1.4,
 };
 const DEFAULT_COVERAGE = 2;
-
-const MODEL = "gemini-2.5-flash";
-
-/**
- * Ceiling on the model's internal reasoning tokens. 0 disables thinking; null
- * leaves the model to decide.
- *
- * Benchmarked on real week-26 data, 5 samples per setting. Letting the model
- * decide burned 32,569 thinking tokens against 7,161 of actual output — 82% of
- * the work was deliberation — and took 270s, leaving barely any margin under the
- * 300s maxDuration on this route. Disabling it runs in ~30s with *better*
- * adherence: it hit Alexandra's 19h contract in 4 of 5 runs versus 1 of 5 at a
- * 512 budget, and produced fewer shifts the validator had to discard.
- *
- * That holds because the reasoning is already done for it — the prompt supplies
- * measured shift windows, per-store headcount, the weekday demand curve and each
- * fix employee's remaining contract hours. Re-measure if the prompt ever goes
- * back to being open-ended.
- *
- * Note the guard below tests `!= null`, not truthiness: 0 is falsy, and a
- * truthiness check would silently send no thinkingConfig at all.
- */
-const THINKING_BUDGET: number | null = 0;
 
 const SYSTEM_PROMPT = `You are a staff scheduling assistant for Neuhaus chocolate shops in Brussels.
 
@@ -129,6 +112,10 @@ Rules:
    that level. Student demand peaks at the WEEKEND. Across two years, student shifts
    by weekday were: Sun 703, Sat 659, Wed 407, Fri 405, Mon 380, Thu 361, Tue 335.
    Staff Saturday and Sunday at least as heavily as Friday.
+   An open store can't be left empty: give every store someone on every day before
+   you put an extra person in a store that already has people that day. Before you
+   answer, count each store on each day and move students away from the fullest
+   stores to any store that has 0.
 7. Breaks — two conditions, both must hold for 30min to be deducted:
    (a) the shift starts BEFORE 16:00, and (b) it is longer than 5h gross.
    A shift starting at 16:00 or later NEVER has a break, however long it runs,
@@ -142,7 +129,7 @@ Rules:
 9. The manager's note takes priority over general rules when there's a conflict.
 
 Return a JSON array of shift objects. Each object must have exactly these fields:
-- email (string)
+- person (number — the person number given with each name below)
 - shift_date (string, format "YYYY-MM-DD")
 - store_id (number)
 - start_time (string, format "HH:MM")
@@ -182,9 +169,14 @@ function fallbackDayCount(contractHours: number | null): number {
   return Math.min(5, Math.max(2, Math.round(contractHours / 8)));
 }
 
-function formatFixUser(u: FixUser, weekDayKeys: string[], slots: ShiftSlots): string {
+function formatFixUser(
+  u: FixUser,
+  weekDayKeys: string[],
+  slots: ShiftSlots,
+  numberOf: PersonNumber,
+): string {
   const contractStr = u.contract_hours != null ? ` — contract: ${u.contract_hours}h/week` : "";
-  const header = `- ${u.name} (${u.email}), default store_id: ${u.store_id ?? "none"}${contractStr}`;
+  const header = `- ${u.name} (person ${numberOf(u.email)}), default store_id: ${u.store_id ?? "none"}${contractStr}`;
 
   if (u.timetable.length === 0) {
     const days = fallbackDayCount(u.contract_hours);
@@ -225,6 +217,70 @@ function formatFixUser(u: FixUser, weekDayKeys: string[], slots: ShiftSlots): st
   return `${header}\n${lines.join("\n")}`;
 }
 
+/** What everyone already has this week, absences included: those count towards a contract. */
+function plannedHours(planned: Shift[]): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const s of planned) {
+    const hours = (s.store_id != null ? s.hours : 0) + getShiftAbsenceHours(s);
+    totals.set(s.email, (totals.get(s.email) ?? 0) + hours);
+  }
+  return totals;
+}
+
+/** Empty for an empty week, so the benchmarked prompt is unchanged there. */
+function formatPlanned(
+  planned: Shift[],
+  stores: Store[],
+  fixUsers: FixUser[],
+  students: StudentAvailability[],
+  weekDayKeys: string[],
+  numberOf: PersonNumber,
+): string {
+  if (planned.length === 0) return "";
+  const lines = planned.map((s) => {
+    const store = stores.find((x) => x.id === s.store_id);
+    const work = store ? `store_id ${store.id}, ${s.start_time}–${s.end_time}, ${s.hours}h` : "";
+    const away = s.absence_type ? `absent (${s.absence_type}), ${getShiftAbsenceHours(s)}h` : "";
+    return `- person ${numberOf(s.email)}, ${s.shift_date}: ${[work, away].filter(Boolean).join(" + ")}`;
+  });
+  const totals = plannedHours(planned);
+  const left = [
+    ...fixUsers.map((u) => ({ email: u.email, limit: u.contract_hours })),
+    ...students.map((s) => ({ email: s.email, limit: s.desiredHours })),
+  ].flatMap(({ email, limit }) => {
+    if (limit == null) return [];
+    const hours = Math.max(0, limit - (totals.get(email) ?? 0));
+    return `- person ${numberOf(email)}: ${hours > 0 ? `${hours}h` : "0h, give no more shifts"}`;
+  });
+  // Without this the model piles everyone into the store with the highest headcount.
+  const headcount = stores.map((store) => {
+    const days = weekDayKeys.map((day, i) => {
+      const people = planned.filter((s) => s.store_id === store.id && s.shift_date === day);
+      return `${DAY_NAMES[i]} ${people.length}`;
+    });
+    return `- ${store.name} (id: ${store.id}): ${days.join(", ")}`;
+  });
+  return `ALREADY PLANNED (these stay as they are):
+${lines.join("\n")}
+
+Only add what is still missing. Do NOT return the shifts above, and never give someone a
+second shift on a day listed above. Return [] if nothing is missing.
+
+PEOPLE PER STORE SO FAR:
+${headcount.join("\n")}
+First give every store that has 0 people on a day someone for that day, in all stores.
+Then keep adding people where a store is furthest below its typical headcount, until
+everyone's hours below are used up as far as their days allow. One person per store is
+the minimum, not the goal: a week where someone still has 4 hours or more left and a
+free day they can work is not finished.
+Never make a shift shorter than 4 hours: leave the hours unused instead.
+
+HOURS EACH PERSON HAS LEFT THIS WEEK (never go over):
+${left.join("\n")}
+
+`;
+}
+
 function formatStore(s: Store): string {
   const coverage = STORE_COVERAGE[s.name] ?? DEFAULT_COVERAGE;
   return `- ${s.name} (id: ${s.id}) — typically ~${coverage} people per day`;
@@ -241,14 +297,18 @@ function validateShifts(
   fixUsers: FixUser[],
   studentAvailabilities: StudentAvailability[],
   slots: ShiftSlots,
+  /** What the week already holds; it counts for everyone's hours. */
+  planned: Shift[],
 ): { kept: GeneratedShift[]; warnings: string[] } {
   const validStoreIds = new Set(stores.map((s) => s.id));
   const studentByEmail = new Map(studentAvailabilities.map((s) => [s.email, s]));
   const fixByEmail = new Map(fixUsers.map((u) => [u.email, u]));
 
   const warnings: string[] = [];
-  const seen = new Set<string>();
+  const seen = new Set(planned.map((s) => `${s.email}|${s.shift_date}`));
   const kept: GeneratedShift[] = [];
+  const running = plannedHours(planned);
+  let overHours = 0;
 
   for (const g of generated) {
     const student = studentByEmail.get(g.email);
@@ -273,18 +333,33 @@ function validateShifts(
     // shifts of any length).
     // These numbers drive the contract/desired-hours checks below, so a wrong
     // one produces a wrong warning.
+    const hours = netShiftHours(g.start_time, g.end_time) || g.hours;
+
+    // Filling up a week must not push people over their hours. In an empty week going
+    // over is only a warning, so the manager sees the whole proposal.
+    if (planned.length > 0) {
+      const limit = student ? student.desiredHours : fix?.contract_hours;
+      const total = (running.get(g.email) ?? 0) + hours;
+      // Half an hour of slack for how breaks are rounded.
+      if (limit != null && total > limit + 0.5) {
+        overHours++;
+        continue;
+      }
+      running.set(g.email, total);
+    }
+
     seen.add(dayKey);
-    kept.push({ ...g, hours: netShiftHours(g.start_time, g.end_time) || g.hours });
+    kept.push({ ...g, hours });
   }
 
-  const dropped = generated.length - kept.length;
+  const dropped = generated.length - kept.length - overHours;
   if (dropped > 0) {
     warnings.push(
-      `${dropped} generated shift${dropped === 1 ? "" : "s"} discarded (unavailable day, unknown person, or duplicate)`,
+      `${dropped} suggested shift${dropped === 1 ? "" : "s"} left out: not available, or already working that day`,
     );
   }
 
-  const totals = new Map<string, number>();
+  const totals = plannedHours(planned);
   for (const g of kept) {
     totals.set(g.email, (totals.get(g.email) ?? 0) + (g.hours || 0));
   }
@@ -315,6 +390,7 @@ export async function generatePlanning({
   weekDayKeys,
   managerNote,
   weekId,
+  planned = [],
 }: {
   stores: Store[];
   fixUsers: FixUser[];
@@ -322,14 +398,16 @@ export async function generatePlanning({
   weekDayKeys: string[];
   managerNote: string;
   weekId?: string;
+  /** Shifts and absences to keep: only the rest of the week is planned. */
+  planned?: Shift[];
 }): Promise<{ shifts: Shift[]; error?: string; warnings?: string[] }> {
   await requireAdmin();
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return { shifts: [], error: "GEMINI_API_KEY is not configured. Add it to .env.local" };
+  if (!aiIsSetUp()) {
+    return { shifts: [], error: "Planning with AI isn't set up yet: its AI key is missing." };
   }
+  const limitProblem = await aiLimitProblem();
+  if (limitProblem) return { shifts: [], error: limitProblem };
 
-  const ai = new GoogleGenAI({ apiKey });
   const slots = await getShiftSlots();
 
   // The "Other" store only means anything next to a free-text custom_store_name that an
@@ -338,12 +416,17 @@ export async function generatePlanning({
   // and nothing to discard.
   const schedulableStores = stores.filter((s) => !isOtherStore(s));
 
+  const emails = [
+    ...new Set([...fixUsers, ...studentAvailabilities, ...planned].map((p) => p.email)),
+  ];
+  const numberOf: PersonNumber = (email) => emails.indexOf(email) + 1;
+
   const userMessage = `
 STORES:
 ${schedulableStores.map(formatStore).join("\n")}
 
 FIX EMPLOYEES (permanent staff — follow timetable exactly):
-${fixUsers.map((u) => formatFixUser(u, weekDayKeys, slots)).join("\n")}
+${fixUsers.map((u) => formatFixUser(u, weekDayKeys, slots, numberOf)).join("\n")}
 
 STUDENTS WITH AVAILABILITY:
 ${studentAvailabilities
@@ -351,38 +434,25 @@ ${studentAvailabilities
     const daysList = Object.entries(s.days)
       .map(([date, avail]) => `  ${date}: ${avail}`)
       .join("\n");
-    return `- ${s.name} (${s.email}), wants ${s.desiredHours}h:\n${daysList}`;
+    return `- ${s.name} (person ${numberOf(s.email)}), wants ${s.desiredHours}h:\n${daysList}`;
   })
   .join("\n")}
 
 WEEK DATES (Mon→Sun): ${weekDayKeys.join(", ")}
 
-${managerNote ? `MANAGER NOTE:\n${managerNote}` : "No additional notes from manager."}
+${formatPlanned(planned, schedulableStores, fixUsers, studentAvailabilities, weekDayKeys, numberOf)}${managerNote ? `MANAGER NOTE:\n${managerNote}` : "No additional notes from manager."}
 
 Generate the schedule now.`;
 
   const startedAt = Date.now();
+  let model = firstAiModel();
   try {
-    const result = await ai.models.generateContent({
-      model: MODEL,
-      contents: userMessage,
-      config: {
-        systemInstruction: SYSTEM_PROMPT + chosenHours(slots),
-        ...(THINKING_BUDGET != null ? { thinkingConfig: { thinkingBudget: THINKING_BUDGET } } : {}),
-      },
+    const { text, backupReason, ...reply } = await askAi({
+      system: SYSTEM_PROMPT + chosenHours(slots),
+      message: userMessage,
+      timeoutMs: 110_000,
     });
-
-    const u = result.usageMetadata;
-    console.log(
-      "[gen] %dms  prompt=%d  thoughts=%d  output=%d  budget=%s",
-      Date.now() - startedAt,
-      u?.promptTokenCount ?? -1,
-      u?.thoughtsTokenCount ?? -1,
-      u?.candidatesTokenCount ?? -1,
-      String(THINKING_BUDGET),
-    );
-
-    const text = result.text ?? "";
+    model = reply.model;
 
     const jsonMatch = text.match(/\[[\s\S]*\]/);
     if (!jsonMatch) {
@@ -390,7 +460,7 @@ Generate the schedule now.`;
       // so it has to be logged even though nothing usable came back.
       await logAiGeneration({
         weekId,
-        model: MODEL,
+        model,
         outcome: "error",
         durationMs: Date.now() - startedAt,
         error: "Response contained no JSON array",
@@ -398,7 +468,12 @@ Generate the schedule now.`;
       return { shifts: [], error: "Could not parse response from AI" };
     }
 
-    const generated: GeneratedShift[] = JSON.parse(jsonMatch[0]);
+    const answer: AiShift[] = JSON.parse(jsonMatch[0]);
+    // An unknown number gets no email, and validateShifts leaves that shift out.
+    const generated: GeneratedShift[] = answer.map(({ person, ...shift }) => ({
+      ...shift,
+      email: emails[person - 1] ?? "",
+    }));
 
     const { kept, warnings } = validateShifts(
       generated,
@@ -406,14 +481,16 @@ Generate the schedule now.`;
       fixUsers,
       studentAvailabilities,
       slots,
+      planned,
     );
 
     await logAiGeneration({
       weekId,
-      model: MODEL,
+      model,
       outcome: "success",
       shiftsKept: kept.length,
       durationMs: Date.now() - startedAt,
+      error: backupReason,
     });
 
     const shifts: Shift[] = kept.map((g, i) => ({
@@ -431,22 +508,15 @@ Generate the schedule now.`;
 
     return { shifts, warnings: warnings.length > 0 ? warnings : undefined };
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Unknown error";
-    // A 429 means the daily quota is already gone — worth distinguishing in the
-    // log so the counter can explain itself rather than just looking wrong.
-    const rateLimited = /429|RESOURCE_EXHAUSTED|quota/i.test(message);
+    const { outcome, reason, message } = explainAiError(e);
+    console.error("Planning with AI failed:", reason);
     await logAiGeneration({
       weekId,
-      model: MODEL,
-      outcome: rateLimited ? "rate_limited" : "error",
+      model,
+      outcome,
       durationMs: Date.now() - startedAt,
-      error: message,
+      error: reason,
     });
-    return {
-      shifts: [],
-      error: rateLimited
-        ? "Daily AI request limit reached. It resets at midnight Pacific time."
-        : message,
-    };
+    return { shifts: [], error: message };
   }
 }

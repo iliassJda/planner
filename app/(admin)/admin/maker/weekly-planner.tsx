@@ -37,11 +37,10 @@ import {
 	getAllShifts,
 	clearWeekSchedule,
 	getTimetablesForUsers,
-	getAiUsageToday,
 } from "@/action/supabase";
 import { loadPlanner } from "@/action/page-data";
 import { initialOrFresh } from "@/lib/initial-data";
-import { addDays, format } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
 import {
 	RefreshCw,
 	Save,
@@ -54,7 +53,6 @@ import {
 	FileSpreadsheet,
 	Check,
 	Share2,
-	Sparkles,
 	Clock,
 	CopyPlus,
 	Users,
@@ -90,6 +88,16 @@ import { ABSENCES, ABSENCE_TYPES } from "@/lib/absences";
 import { SHIFT_TIME_OPTIONS } from "@/lib/shift-times";
 import { exportWeekToExcel } from "@/lib/export-excel";
 import { generatePlanning } from "@/action/generate-planning";
+import { PlannerAssistant } from "@/components/planner-assistant";
+import {
+	buildProposal,
+	keptShifts,
+	planProposal,
+	slotKey,
+	undoProposal,
+	type AssistantRequest,
+	type ProposalLine,
+} from "@/lib/planner-assistant";
 import {
 	copyPreviousWeek,
 	fillFromTimetables,
@@ -220,48 +228,14 @@ export default function WeeklyPlanner({
 	// Clear dialog
 	const [clearDialogOpen, setClearDialogOpen] = useState(false);
 
-	// AI generate dialog
-	const [aiDialogOpen, setAiDialogOpen] = useState(false);
-	const [aiNote, setAiNote] = useState("");
+	// The assistant's suggestion. It stays separate from the shifts until it is applied,
+	// and is worked out again on every change, so it always fits what is planned now.
 	const [isGenerating, setIsGenerating] = useState(false);
-	const [aiStep, setAiStep] = useState("");
-	const [aiElapsed, setAiElapsed] = useState(0);
-	const [aiUsage, setAiUsage] = useState<{
-		used: number;
-		limit: number;
-		remaining: number;
-		resetsAt: string;
-	} | null>(null);
-
-	// The provider exposes no quota endpoint, so usage is counted from our own
-	// log. Refreshed when the dialog opens and again once a run finishes, so the
-	// number shown before clicking is the one that actually matters.
-	useEffect(() => {
-		if (!aiDialogOpen || isGenerating) return;
-		let cancelled = false;
-		getAiUsageToday()
-			.then((usage) => {
-				if (!cancelled) setAiUsage(usage);
-			})
-			.catch(() => {
-				/* the counter is informational — never block generating on it */
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [aiDialogOpen, isGenerating]);
-
-	// Seconds counter while the model works. Derived from a timestamp rather than
-	// an incrementing tick so it stays truthful if the browser throttles timers on
-	// a background tab. Ticks at 250ms so the displayed second turns over promptly.
-	useEffect(() => {
-		if (!isGenerating) return;
-		const startedAt = Date.now();
-		const timer = setInterval(() => {
-			setAiElapsed(Math.floor((Date.now() - startedAt) / 1000));
-		}, 250);
-		return () => clearInterval(timer);
-	}, [isGenerating]);
+	const [assistant, setAssistant] = useState<
+		| { weekId: string; kind: "requests"; requests: AssistantRequest[]; picks: Record<string, string> }
+		| { weekId: string; kind: "plan"; planned: Shift[]; startOver: boolean; warnings: string[] }
+		| null
+	>(null);
 
 	// Color mode
 	const [colorMode, setColorMode] = useState(false);
@@ -367,7 +341,7 @@ export default function WeeklyPlanner({
 	};
 
 	// Edits made while one of these runs would be overwritten by its result.
-	const isBusy = isSaving || isClearing || isGenerating || isFilling;
+	const isWorking = isSaving || isClearing || isGenerating || isFilling;
 
 	const DAY_KEYS = [
 		"monday",
@@ -394,11 +368,11 @@ export default function WeeklyPlanner({
 
 	const emailsWithAvailability = new Set(weekAvails.map((a) => a.email));
 
-	const weekShifts = assignedShifts.filter((s) => weekDayKeys.includes(s.shift_date));
+	const plannedShifts = assignedShifts.filter((s) => weekDayKeys.includes(s.shift_date));
 
 	// Accounts still waiting for approval stay out of the planner, except when they
 	// already have a shift this week: hiding that would hide hours that count.
-	const emailsWithShift = new Set(weekShifts.map((s) => s.email));
+	const emailsWithShift = new Set(plannedShifts.map((s) => s.email));
 	const isPlannable = (u: User) => !isPendingStudent(u) || emailsWithShift.has(u.email);
 
 	const employeeRows: EmployeeRow[] = [
@@ -471,6 +445,71 @@ export default function WeeklyPlanner({
 			})),
 	];
 
+	const fixEmails = new Set(users.filter((u) => u.role === "fix").map((u) => u.email));
+	const plural = (n: number) => `${n} shift${n !== 1 ? "s" : ""}`;
+	const dayName = (dayKey: string) => format(parseISO(dayKey), "EEEE");
+	// People who share a name get something extra under it to tell them apart.
+	const nameCounts = new Map<string, number>();
+	for (const { user: u } of employeeRows) {
+		const key = nameOf(u).trim().toLowerCase();
+		nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+	}
+	const nameHint = (u: User) => {
+		if ((nameCounts.get(nameOf(u).trim().toLowerCase()) ?? 0) < 2) return null;
+		// Staff added by hand have a made-up address, so their store says more.
+		if (!hasAccount(u)) {
+			return stores.find((s) => s.id === u.store_id)?.name ?? null;
+		}
+		return u.email.split("@")[0];
+	};
+	const userByEmail = new Map(users.map((u) => [u.email, u]));
+	const nameOfEmail = (email: string) => {
+		const user = userByEmail.get(email);
+		if (!user) return email;
+		const hint = nameHint(user);
+		return hint ? `${nameOf(user)} (${hint})` : nameOf(user);
+	};
+
+	const buildSuggestion = () => {
+		if (!assistant || assistant.weekId !== currentWeekId) return null;
+		if (assistant.kind === "requests") {
+			return buildProposal({
+				requests: assistant.requests,
+				picks: assistant.picks,
+				weekShifts: plannedShifts,
+				rows: employeeRows,
+				slots: shiftSlots,
+				nameOf: nameOfEmail,
+				dayName,
+			});
+		}
+		const { shifts, changed } = planProposal(plannedShifts, assistant.planned, assistant.startOver);
+		const added = shifts.filter((s) => !plannedShifts.includes(s));
+		const removed = plannedShifts.filter((s) => !shifts.includes(s)).length;
+		const forEmployees = added.filter((s) => fixEmails.has(s.email)).length;
+		const lines: ProposalLine[] = [
+			{
+				kind: "info",
+				text:
+					added.length === 0
+						? "Nothing to add to this week."
+						: `Adds ${plural(added.length)}: ${forEmployees} for employees, ${added.length - forEmployees} for students.`,
+			},
+			...(removed > 0
+				? [{ kind: "info" as const, text: `Takes away ${plural(removed)} planned before.` }]
+				: []),
+			...assistant.warnings.map((text) => ({ kind: "info" as const, text })),
+		];
+		return { lines, shifts, changed };
+	};
+	const suggestion = buildSuggestion();
+	// The table then shows the suggested result, which can't be edited or saved yet.
+	const hasSuggestion = !!suggestion && suggestion.changed.size > 0;
+	const isBusy = isWorking || hasSuggestion;
+
+	// What the page shows: the planning, or how it would look with the suggestion.
+	const weekShifts = suggestion?.shifts ?? plannedShifts;
+
 	// Whether the DB still holds rows for this week, independent of local (unsaved) edits.
 	const weekHasDbShifts = dbShifts.some((s) => weekDayKeys.includes(s.shift_date) && s.id > 0);
 
@@ -487,8 +526,6 @@ export default function WeeklyPlanner({
 			.reduce((sum, s) => sum + s.hours, 0);
 	const totalStoreHours = (storeId: number) =>
 		weekShifts.filter((s) => s.store_id === storeId).reduce((sum, s) => sum + s.hours, 0);
-
-	const fixEmails = new Set(users.filter((u) => u.role === "fix").map((u) => u.email));
 
 	// Everyone on the payroll of the shop itself, managers included; the rest is interim.
 	const neuhausEmails = new Set(users.filter((u) => u.role !== "student").map((u) => u.email));
@@ -511,21 +548,6 @@ export default function WeeklyPlanner({
 	const gapCount = coverageRows
 		.filter(({ isOther }) => !isOther)
 		.reduce((sum, { counts }) => sum + counts.filter((n) => n === 0).length, 0);
-
-	// People who share a name get something extra under it to tell them apart.
-	const nameCounts = new Map<string, number>();
-	for (const { user: u } of employeeRows) {
-		const key = nameOf(u).trim().toLowerCase();
-		nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
-	}
-	const nameHint = (u: User) => {
-		if ((nameCounts.get(nameOf(u).trim().toLowerCase()) ?? 0) < 2) return null;
-		// Staff added by hand have a made-up address, so their store says more.
-		if (!hasAccount(u)) {
-			return stores.find((s) => s.id === u.store_id)?.name ?? null;
-		}
-		return u.email.split("@")[0];
-	};
 
 	const neuhausHoursAtStore = (storeId: number) =>
 		weekShifts
@@ -791,8 +813,6 @@ export default function WeeklyPlanner({
 		});
 	};
 
-	const plural = (n: number) => `${n} shift${n !== 1 ? "s" : ""}`;
-
 	const handleFillRegularStaff = async () => {
 		setIsFilling(true);
 		try {
@@ -859,28 +879,36 @@ export default function WeeklyPlanner({
 		);
 	};
 
-	const handleGenerate = async () => {
+	// ── Assistant ──────────────────────────────────────────────────────────────
+
+	const handleApplySuggestion = () => {
+		if (!suggestion) return;
+		const before = plannedShifts;
+		const applied = suggestion;
+		setAssignedShifts((prev) => [
+			...prev.filter((s) => !weekDayKeys.includes(s.shift_date)),
+			...applied.shifts,
+		]);
+		markUnsaved(currentWeekId);
+		setAssistant(null);
+		toast.success(isPublished ? "Done. Publish the changes when ready." : "Done. Save when ready.", {
+			id: QUICK_FILL_TOAST,
+			description: undefined,
+			duration: 15000,
+			action: {
+				label: "Undo",
+				onClick: () => setAssignedShifts((prev) => undoProposal(prev, before, applied)),
+			},
+		});
+	};
+
+	/** Plans the week, or what is missing from it. The result is a suggestion like any other. */
+	const handlePlanWeek = async (startOver: boolean, note: string) => {
 		if (!weekObj) return;
 		setIsGenerating(true);
 
-		const steps = [
-			"Analysing availabilities…",
-			"Assigning fix employees…",
-			"Optimising student coverage…",
-			"Balancing store distribution…",
-			"Finalising schedule…",
-		];
-		let stepIdx = 0;
-		setAiStep(steps[0]);
-		setAiElapsed(0);
-		const stepTimer = setInterval(() => {
-			stepIdx = Math.min(stepIdx + 1, steps.length - 1);
-			setAiStep(steps[stepIdx]);
-		}, 3000);
-
 		try {
-			const fixEmails = users.filter((u) => u.role === "fix").map((u) => u.email);
-			const timetables = await getTimetablesForUsers(fixEmails);
+			const timetables = await getTimetablesForUsers([...fixEmails]);
 
 			const fixUsersData = users
 				.filter((u) => u.role === "fix")
@@ -914,36 +942,48 @@ export default function WeeklyPlanner({
 				fixUsers: fixUsersData,
 				studentAvailabilities,
 				weekDayKeys,
-				managerNote: aiNote,
+				managerNote: note,
 				weekId: weekObj.id,
+				planned: keptShifts(plannedShifts, startOver),
 			});
-
-			clearInterval(stepTimer);
 
 			if (result.error) {
 				toast.error(result.error);
 				return;
 			}
 
-			setAssignedShifts((prev) => {
-				const withoutWeek = prev.filter((s) => !weekDayKeys.includes(s.shift_date));
-				return [...withoutWeek, ...result.shifts];
+			setAssistant({
+				weekId: weekObj.id,
+				kind: "plan",
+				planned: result.shifts,
+				startOver,
+				warnings: result.warnings ?? [],
 			});
-			markUnsaved(weekObj.id);
-			setAiDialogOpen(false);
-			setAiNote("");
-			toast.success(`Generated ${result.shifts.length} shifts — review and save when ready`);
-			if (result.warnings?.length) {
-				toast.warning(result.warnings.join("\n"), { duration: 10000 });
-			}
 		} catch {
-			toast.error("Failed to generate planning. Please try again.");
+			toast.error("Could not plan the week. Please try again.");
 		} finally {
-			clearInterval(stepTimer);
 			setIsGenerating(false);
-			setAiStep("");
 		}
 	};
+
+	// Examples with this week's own names, so each of them works as it is.
+	const assistantExamples = (() => {
+		const worked = plannedShifts.filter((s) => {
+			const user = userByEmail.get(s.email);
+			return s.store_id != null && user && !nameHint(user);
+		});
+		const first = worked.find((s) => !fixEmails.has(s.email)) ?? worked[0];
+		if (!first) return ["Plan the whole week", "Who can still work on Saturday?"];
+		const other = worked.find((s) => s.email !== first.email && s.shift_date !== first.shift_date);
+		const store = stores.find((s) => s.id === first.store_id && !isOtherStore(s));
+		return [
+			`${nameOfEmail(first.email)} is sick on ${dayName(first.shift_date)}, find someone`,
+			...(other ? [`Give ${nameOfEmail(other.email)} ${dayName(other.shift_date)} off`] : []),
+			...(store ? [`Two more people at ${store.name} on Saturday`] : []),
+			"Who can still work on Friday?",
+			"Plan the rest of the week",
+		];
+	})();
 
 	// ── Render ─────────────────────────────────────────────────────────────────
 
@@ -999,7 +1039,7 @@ export default function WeeklyPlanner({
 				)}
 
 				<div className="flex flex-wrap items-center justify-center gap-2 sm:justify-end">
-					{currentWeek !== "null" && (
+					{currentWeek !== "null" && !hasSuggestion && (
 						<span className="text-xs text-muted-foreground hidden sm:block">
 							{weekShifts.length} shift{weekShifts.length !== 1 ? "s" : ""} planned
 						</span>
@@ -1116,23 +1156,12 @@ export default function WeeklyPlanner({
 								weekShifts,
 							})
 						}
-						disabled={weekShifts.length === 0 || currentWeek === "null"}
+						disabled={weekShifts.length === 0 || currentWeek === "null" || hasSuggestion}
 						title="Export to Excel"
 						aria-label="Export Excel"
 					>
 						<FileSpreadsheet className="h-3.5 w-3.5 2xl:mr-1.5" />
 						<span className="hidden 2xl:inline">Export Excel</span>
-					</Button>
-					<Button
-						// variant={process.env.NODE_ENV !== "development" ? "ghost" : "outline"}
-						variant="outline"
-						size="sm"
-						onClick={() => setAiDialogOpen(true)}
-						// disabled={process.env.NODE_ENV !== "development" || currentWeek === "null"}
-						disabled={currentWeek === "null" || isBusy}
-					>
-						<Sparkles className="h-3.5 w-3.5 mr-1.5" />
-						AI Generate
 					</Button>
 					<Button
 						variant="outline"
@@ -1172,6 +1201,48 @@ export default function WeeklyPlanner({
 					</Button>
 				</div>
 			</div>
+
+			{currentWeek !== "null" && !isLoading && (
+				<PlannerAssistant
+					key={currentWeekId}
+					weekId={currentWeekId}
+					weekDayKeys={weekDayKeys}
+					people={employeeRows.map(({ user }) => ({
+						email: user.email,
+						// Two people with the same name: their full name or store tells them apart.
+						name: nameHint(user)
+							? [nameOf(user), user.first_name, stores.find((s) => s.id === user.store_id)?.name]
+									.filter(Boolean)
+									.join(", ")
+							: nameOf(user),
+						employee: user.role !== "student",
+					}))}
+					stores={stores.filter((s) => !isOtherStore(s)).map(({ id, name }) => ({ id, name }))}
+					examples={assistantExamples}
+					disabled={isWorking}
+					isPlanning={isGenerating}
+					suggestion={
+						suggestion && { lines: suggestion.lines, changes: suggestion.changed.size }
+					}
+					nameOf={nameOfEmail}
+					dayName={dayName}
+					formatHours={fmt}
+					hoursThisWeek={assignedHours}
+					onRequests={(requests) =>
+						setAssistant({ weekId: currentWeekId, kind: "requests", requests, picks: {} })
+					}
+					onPlan={handlePlanWeek}
+					onPick={(key, email) =>
+						setAssistant((prev) =>
+							prev?.kind === "requests"
+								? { ...prev, picks: { ...prev.picks, [key]: email } }
+								: prev,
+						)
+					}
+					onApply={handleApplySuggestion}
+					onClose={() => setAssistant(null)}
+				/>
+			)}
 
 			{/* Empty state */}
 			{currentWeek === "null" && !isLoading && (
@@ -1537,9 +1608,20 @@ export default function WeeklyPlanner({
 														const availStyle = avail ? AVAILABILITY_STYLES[avail] : null;
 														const isUnavailable = !avail || avail === "not_available";
 														const isFix = entry.user.role !== "student";
-														const shift = assignedShifts.find(
+														const shift = weekShifts.find(
 															(s) => s.email === entry.user.email && s.shift_date === dayKey,
 														);
+														const isChanged = suggestion?.changed.has(
+															slotKey(entry.user.email, dayKey),
+														);
+														const oldShift = isChanged
+															? plannedShifts.find(
+																	(s) =>
+																		s.email === entry.user.email &&
+																		s.shift_date === dayKey &&
+																		s.store_id != null,
+																)
+															: undefined;
 														const shiftStore = shift
 															? stores.find((s) => s.id === shift.store_id)
 															: undefined;
@@ -1564,6 +1646,7 @@ export default function WeeklyPlanner({
 																		!(isUnavailable && !isFix) &&
 																		"hover:bg-primary/5",
 																	!shiftColor && shift && "hover:bg-primary/[0.07]",
+																	isChanged && "outline-2 -outline-offset-2 outline-primary",
 																)}
 																style={shiftColor ? { backgroundColor: shiftColor.bg } : undefined}
 															>
@@ -1572,8 +1655,18 @@ export default function WeeklyPlanner({
 																	<div className="absolute inset-0 pointer-events-none opacity-[0.07] bg-[repeating-linear-gradient(45deg,#888_0,#888_1px,transparent_0,transparent_50%)] bg-size-[8px_8px]" />
 																)}
 
+																{oldShift && (
+																	<p className="relative z-10 whitespace-nowrap pt-1 text-xs leading-none tabular-nums text-muted-foreground line-through">
+																		{oldShift.start_time}–{oldShift.end_time}
+																	</p>
+																)}
 																{shift ? (
-																	<div className="relative z-10 flex flex-col items-center justify-center h-full gap-0.5 px-1">
+																	<div
+																		className={cn(
+																			"relative z-10 flex flex-col items-center justify-center gap-0.5 px-1",
+																			oldShift ? "py-1" : "h-full",
+																		)}
+																	>
 																		{shift.store_id != null && (
 																			<>
 																				<span
@@ -1620,7 +1713,12 @@ export default function WeeklyPlanner({
 																		)}
 																	</div>
 																) : (
-																	<div className="relative z-10 flex flex-col items-center justify-center h-full gap-0.5">
+																	<div
+																		className={cn(
+																			"relative z-10 flex flex-col items-center justify-center gap-0.5",
+																			oldShift ? "py-1" : "h-full",
+																		)}
+																	>
 																		{availStyle && !isUnavailable && (
 																			<span
 																				className={cn(
@@ -2000,113 +2098,6 @@ export default function WeeklyPlanner({
 				</DialogContent>
 			</Dialog>
 
-			{/* ── AI Generate dialog ─────────────────────────────────────── */}
-			<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-				<DialogContent className="max-w-md">
-					<DialogHeader>
-						<DialogTitle className="flex items-center gap-2">
-							{/* <Sparkles className="h-4 w-4" /> */}
-							AI Generate Planning
-						</DialogTitle>
-						<DialogDescription>
-							Generate a schedule proposal for <strong>{currentWeek}</strong> based on employee
-							availability. You can review and edit before saving.
-						</DialogDescription>
-					</DialogHeader>
-
-					<div className="space-y-3 pt-1">
-						<div className="rounded-lg border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground space-y-1">
-							<p>
-								<strong>{users.filter((u) => u.role === "fix").length}</strong> fix employees
-							</p>
-							<p>
-								<strong>{weekAvails.length}</strong> students with availability
-							</p>
-							<p>
-								<strong>{stores.length}</strong> stores
-							</p>
-							{aiUsage && (
-								<p
-									className={cn(
-										"pt-1 mt-1 border-t tabular-nums",
-										aiUsage.remaining === 0 && "text-destructive font-medium",
-									)}
-								>
-									<strong>
-										{aiUsage.used} of {aiUsage.limit}
-									</strong>{" "}
-									AI requests used today
-									{aiUsage.remaining === 0 ? " — limit reached" : ` · ${aiUsage.remaining} left`},
-									resets{" "}
-									{new Date(aiUsage.resetsAt).toLocaleString(undefined, {
-										weekday: "short",
-										hour: "2-digit",
-										minute: "2-digit",
-									})}
-								</p>
-							)}
-						</div>
-
-						<div className="space-y-1.5">
-							<label className="text-sm font-medium">Additional instructions (optional)</label>
-							<textarea
-								value={aiNote}
-								onChange={(e) => setAiNote(e.target.value)}
-								placeholder="e.g. We need 2 people at Grand-Place on Saturday, avoid scheduling Paul and Marie together..."
-								className="w-full px-3 py-2 border rounded-md text-sm focus:ring-2 focus:ring-primary focus:border-transparent resize-none"
-								rows={4}
-							/>
-						</div>
-					</div>
-
-					{weekShifts.length > 0 && !isGenerating && (
-						<p className="text-xs text-amber-600 dark:text-amber-400">
-							This will replace the current {weekShifts.length} shift
-							{weekShifts.length !== 1 ? "s" : ""} for this week.
-						</p>
-					)}
-
-					{isGenerating && aiStep && (
-						<div className="flex items-center gap-3 rounded-lg border bg-muted/30 px-4 py-3">
-							<RefreshCw className="h-4 w-4 animate-spin text-primary shrink-0" />
-							<div className="min-w-0">
-								<p className="text-sm font-medium text-foreground animate-pulse">{aiStep}</p>
-								<p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
-									{aiElapsed}s elapsed · usually around 30 seconds
-								</p>
-							</div>
-						</div>
-					)}
-
-					<DialogFooter>
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() => setAiDialogOpen(false)}
-							disabled={isGenerating}
-						>
-							Cancel
-						</Button>
-						<Button
-							size="sm"
-							onClick={handleGenerate}
-							disabled={isGenerating || aiUsage?.remaining === 0}
-						>
-							{isGenerating ? (
-								<>
-									<RefreshCw className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-									<span className="tabular-nums">Generating {aiElapsed}s</span>
-								</>
-							) : (
-								<>
-									<Sparkles className="h-3.5 w-3.5 mr-1.5" />
-									Generate
-								</>
-							)}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
 		</div>
 	);
 }

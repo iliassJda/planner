@@ -26,7 +26,9 @@ Required in `.env.local`:
 | `SUPABASE_SERVICE_ROLE_KEY`             | Admin key (server-only, never exposed to client)                                                     |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`         | Public anon key                                                                                      |
 | `APP_REGION`                            | Region name used to filter stores (e.g. `"Bruxelles"`)                                               |
-| `GEMINI_API_KEY`                        | Google Gemini API key for AI schedule generation                                                     |
+| `ANTHROPIC_API_KEY`                     | Claude API key (server-only) for the assistant box and planning with AI |
+| `AI_DAILY_LIMIT`                        | Optional. AI requests the manager gets per day with Claude, default 30 |
+| `GEMINI_API_KEY`                        | Google Gemini API key: the backup when Claude doesn't answer, or the only AI when there is no Claude key |
 | <!--                                    | `PLANNER_BETA_EMAILS`                                                                                | Comma-separated email allowlist for beta access | --> |
 | `DEVELOPER_EMAILS`                      | Comma-separated email allowlist for `/admin/support` ticket triage, and the recipients of new-ticket emails. Fails closed: unset means nobody |
 | `RESEND_API_KEY`                        | Resend API key for new-ticket email notifications (server-only). Unset disables sending |
@@ -66,7 +68,7 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 | `/(user)/planning`         | Students view their published schedule                                |
 | `/(user)/settings`         | Notifications, install steps, calendar link, appearance, log out      |
 | `/(admin)/admin`           | Upcoming weeks (next week first): replies, open/close for students, link to plan |
-| `/(admin)/admin/maker`     | Weekly shift planner (click a day to edit) + AI generation; opens on next week, or `?week={id}` |
+| `/(admin)/admin/maker`     | Weekly shift planner (click a day to edit) + assistant box (AI); opens on next week, or `?week={id}` |
 | `/(admin)/admin/all-users` | Approve users, change roles, assign stores and timetables              |
 | `/(admin)/admin/data`      | Student availability per week (opens on next week); edit a day, download CSV, print |
 | `/planning/[weekLabel]`    | Public per-week planning view (navigable by week label)               |
@@ -88,7 +90,11 @@ Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notific
 
 ### AI Schedule Generation
 
-`action/generate-planning.ts` calls **Google Gemini 2.5 Flash** with a structured prompt containing stores, fix employees, student availabilities, and an optional manager note. It returns a JSON array of shifts which are validated against known store IDs before being saved.
+`action/generate-planning.ts` calls the AI with a structured prompt containing stores, fix employees, student availabilities, and an optional manager note. People are numbered in it: email addresses never go to the AI. It returns a JSON array of shifts which are validated against known store IDs before being saved. When the week already holds shifts they are kept: it only adds what is missing, within everyone's hours.
+
+**Assistant box** (`components/planner-assistant.tsx`, on the planner): the manager writes what should change. `action/planner-assistant.ts` lets the AI turn that sentence into requests (it gets names and stores, never emails or availability); `lib/planner-assistant.ts` decides by fixed rules who can take a shift. Students are suggested first; employees are only offered. Nothing changes until Apply, and then it is an unsaved edit like any other.
+
+**Which AI**: `lib/ai.ts` asks Claude Haiku first and Google Gemini 2.5 Flash as backup. Every request goes through `askAi` after `aiLimitProblem`, and is logged with `logAiGeneration`, which is what the daily limit counts.
 
 ### UI Components
 
