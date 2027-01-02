@@ -76,9 +76,11 @@ New sign-ins via Google are inserted into Supabase with `allowed: false` and `ro
 
 All database access goes through `action/supabase.ts` using `supabaseAdmin` (`utils/supabase/admin.ts`), which is a Supabase client created with the **service role key** — it bypasses Row Level Security entirely. Never use this client on the client side.
 
-Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`, `shift_slot` (hours per time slot; defaults in `lib/shift-slots.ts`), `push_subscription` (devices with notifications on), `notification_setting` (kinds someone turned off).
+Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notifications`, `shift_slot` (hours per time slot; defaults in `lib/shift-slots.ts`), `push_subscription` (devices with notifications on), `notification_setting` (kinds someone turned off), `excel_name` and `excel_import` (what "Copy from Excel" remembers).
 
 **Draft and publish**: students (planning page, calendar feed) only see a week's shifts once `Week.published_at` is set. Always write shifts through `saveWeekSchedule`, which also notifies the people whose shifts changed. Notifications go through `notifyPeople` in `lib/push.ts`.
+
+**Copy from Excel**: the planner reads the manager's own Excel (file or Google Sheets link). `lib/excel-import.ts` reads it and turns it into shifts, `components/excel-import-dialog.tsx` asks what is unclear, `action/excel-import.ts` adds people and weeks. People added by name only have an `@employee.local` address and can't sign in (`hasAccount`); giving a new account access can link it to such a person. Names and colours of absences live in `lib/absences.ts`.
 
 **Loading a page**: `page.tsx` (server) checks the role and passes one un-awaited loader from `action/page-data.ts` to its client component, which reads it with `initialOrFresh` (`lib/initial-data.ts`). Don't call several server actions from an effect: the browser runs them one after another. `vercel.json` keeps the functions in Frankfurt, near the database in Zurich.
 

@@ -33,7 +33,7 @@ type Week = {
 	// created_at: string;
 };
 
-type AbsenceType = "sick" | "vacation" | "recup";
+type AbsenceType = "sick" | "vacation" | "recup" | "holiday";
 
 /**
  * Where a shift came from. Lets model output be told apart from the manager's own

@@ -13,6 +13,7 @@ import {
   relativeWeekLabel,
   weeksFromNow,
 } from "@/help_functions";
+import { ABSENCES } from "@/lib/absences";
 import { shiftsAlongside } from "@/lib/planning-view";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Home } from "lucide-react";
@@ -45,18 +46,6 @@ function fmt(h: number) {
   return mins > 0 ? `${whole}h${mins.toString().padStart(2, "0")}` : `${whole}h`;
 }
 
-const ABSENCE_LABEL: Record<string, string> = {
-  sick: "Sick",
-  vacation: "Vacation",
-  recup: "Recup",
-};
-
-const ABSENCE_STYLE: Record<string, string> = {
-  sick: "bg-rose-100 text-rose-700",
-  vacation: "bg-blue-100 text-blue-700",
-  recup: "bg-amber-100 text-amber-700",
-};
-
 const STORE_GROUP_ORDER = ["beurre", "grand", "mad", "atelier", "galerie"];
 
 /** The reason is only there for the person themself and for managers. */
@@ -69,10 +58,10 @@ function AbsenceBadge({ shift }: { shift: Shift }) {
     <span
       className={cn(
         "inline-block rounded px-1.5 py-0.5 text-xs font-semibold",
-        ABSENCE_STYLE[shift.absence_type],
+        ABSENCES[shift.absence_type].badge,
       )}
     >
-      {ABSENCE_LABEL[shift.absence_type]}
+      {ABSENCES[shift.absence_type].label}
       {hours > 0 && ` ${fmt(hours)}`}
     </span>
   );
@@ -136,9 +125,9 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
   const team = users
     .filter((u) => u.email !== viewer.email)
     .sort((a, b) => {
-      if ((a.role === "fix") !== (b.role === "fix")) return a.role === "fix" ? -1 : 1;
+      if ((a.role === "student") !== (b.role === "student")) return a.role === "student" ? 1 : -1;
       const byStore =
-        a.role === "fix" ? storeGroupPriority(a.store_id) - storeGroupPriority(b.store_id) : 0;
+        a.role !== "student" ? storeGroupPriority(a.store_id) - storeGroupPriority(b.store_id) : 0;
       return byStore || nameOf(a).localeCompare(nameOf(b));
     });
 
@@ -283,7 +272,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ weekL
                   key={user.email}
                   className={cn(
                     "overflow-hidden rounded-xl border bg-card shadow-sm",
-                    user.role === "fix" && "border-l-4 border-l-purple-400",
+                    user.role !== "student" && "border-l-4 border-l-purple-400",
                   )}
                 >
                   <div className="flex items-center justify-between border-b bg-muted/20 px-3 py-2 sm:px-4">

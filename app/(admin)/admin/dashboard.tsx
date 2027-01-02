@@ -15,7 +15,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Week, User } from "@/types";
-import { displayEmail, getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
+import { displayEmail, hasAccount, getWeekStartDate, getInitials, weeksFromNow } from "@/help_functions";
 import { getISOWeek, getISOWeekYear, addWeeks, format } from "date-fns";
 
 import {
@@ -90,7 +90,8 @@ export default function AdminDashboard({ initial }: { initial: Promise<Dashboard
 		setWeeks(weeks);
 		setStudents(
 			users
-				.filter((u) => u.allowed && u.role === "student")
+				// People added by name only can't reply.
+				.filter((u) => u.allowed && u.role === "student" && hasAccount(u))
 				.sort((a, b) => a.first_name.localeCompare(b.first_name)),
 		);
 		setWeekAccessMap(accessMap);

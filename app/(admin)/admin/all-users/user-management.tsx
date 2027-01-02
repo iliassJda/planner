@@ -62,7 +62,9 @@ import { TimetableEntry } from "@/types";
 import UserSkeleton from "@/components/user-skeleton";
 import { useUser } from "@/context/user-context";
 
-import { displayEmail, getInitials } from "@/help_functions";
+import { giveAccessAs } from "@/action/excel-import";
+import { plain } from "@/lib/excel-import";
+import { displayEmail, getInitials, hasAccount } from "@/help_functions";
 
 type MenuAction = "admin" | "fix" | "student";
 
@@ -308,6 +310,15 @@ export default function UserManagement({ initial }: { initial: Promise<UserData>
 		action: UserAction;
 	} | null>(null);
 
+	// Someone the manager already plans by name, when giving their account access.
+	const [sameAs, setSameAs] = useState("nobody");
+	const nameOnlyUsers = users.filter((u) => u.allowed && !hasAccount(u));
+	const askToGiveAccess = (user: User) => {
+		const sameName = nameOnlyUsers.filter((u) => plain(nameOf(u)) === plain(nameOf(user)));
+		setSameAs(sameName.length === 1 ? sameName[0].email : "nobody");
+		setConfirmAction({ user, action: "accept" });
+	};
+
 	const [assigningStore, setAssigningStore] = useState<{ user: User; storeId: string } | null>(
 		null,
 	);
@@ -347,7 +358,10 @@ export default function UserManagement({ initial }: { initial: Promise<UserData>
 		setConfirmAction(null);
 		setUpdatingUser(user.email);
 		try {
-			const result = role
+			const result =
+				action === "accept" && sameAs !== "nobody"
+					? await giveAccessAs(user.email, sameAs)
+					: role
 				? await updateUserPermissions(user.email, role)
 				: await updateUserStatus(user.email, action === "accept");
 			if (!result) throw new Error("No user was updated");
@@ -582,7 +596,7 @@ export default function UserManagement({ initial }: { initial: Promise<UserData>
 									<Button
 										variant="outline"
 										size="sm"
-										onClick={() => setConfirmAction({ user, action: "accept" })}
+										onClick={() => askToGiveAccess(user)}
 										disabled={updatingUser === user.email}
 									>
 										{updatingUser === user.email ? (
@@ -793,6 +807,29 @@ export default function UserManagement({ initial }: { initial: Promise<UserData>
 								<DialogTitle>{confirmDetails.title}</DialogTitle>
 								<DialogDescription>{confirmDetails.text}</DialogDescription>
 							</DialogHeader>
+							{confirmAction.action === "accept" && nameOnlyUsers.length > 0 && (
+								<div className="space-y-2">
+									<Label htmlFor="same-as">Already in the planner by name?</Label>
+									<Select value={sameAs} onValueChange={setSameAs}>
+										<SelectTrigger id="same-as" className="w-full">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="nobody">No, this is someone new</SelectItem>
+											{nameOnlyUsers.map((u) => (
+												<SelectItem key={u.email} value={u.email}>
+													Yes, this is {nameOf(u)}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+									{sameAs !== "nobody" && (
+										<p className="text-sm text-muted-foreground">
+											Shifts, role and timetable move to this account.
+										</p>
+									)}
+								</div>
+							)}
 							<DialogFooter className="gap-2 sm:gap-2">
 								<Button variant="outline" onClick={() => setConfirmAction(null)}>
 									Cancel

@@ -75,6 +75,7 @@ import {
 } from "@/types";
 import {
 	getInitials,
+	hasAccount,
 	isOtherStore,
 	AVAILABILITY_STYLES,
 	getWeekStartDate,
@@ -85,6 +86,8 @@ import {
 	relativeWeekLabel,
 	weekLabelWithYear,
 } from "@/help_functions";
+import { ABSENCES, ABSENCE_TYPES } from "@/lib/absences";
+import { SHIFT_TIME_OPTIONS } from "@/lib/shift-times";
 import { exportWeekToExcel } from "@/lib/export-excel";
 import { generatePlanning } from "@/action/generate-planning";
 import {
@@ -94,19 +97,18 @@ import {
 	suggestedWindow,
 } from "@/lib/planner-fill";
 import { DEFAULT_SHIFT_SLOTS } from "@/lib/shift-slots";
+import ExcelImportDialog from "@/components/excel-import-dialog";
 import ShiftSlotsDialog from "@/components/shift-slots-dialog";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { onOpenPlannerWeek } from "@/lib/open-planner-week";
 
 const QUICK_FILL_TOAST = "quick-fill";
 
-// 9:00 → 22:00 in 15-min steps
-const SHIFT_TIME_OPTIONS = Array.from({ length: 53 }, (_, i) => {
-	const mins = 9 * 60 + i * 15;
-	const h = Math.floor(mins / 60);
-	const m = mins % 60;
-	return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
-});
+/** A copied shift can have a time that isn't in the list: add it, so it stays selected. */
+const timeOptionsWith = (time: string) =>
+	!time || SHIFT_TIME_OPTIONS.includes(time)
+		? SHIFT_TIME_OPTIONS
+		: [...SHIFT_TIME_OPTIONS, time].sort();
 
 function shiftHours(start: string, end: string) {
 	const [sh, sm] = start.split(":").map(Number);
@@ -142,6 +144,8 @@ const FALLBACK_STORE_COLORS: StoreColor[] = [
 ];
 
 const isPendingStudent = (u: User) => u.role === "student" && !u.allowed;
+
+const byDate = (a: Week, b: Week) => a.year - b.year || a.week_number - b.week_number;
 
 const nameOf = (u: User) => u.nickname || u.first_name;
 
@@ -196,6 +200,7 @@ export default function WeeklyPlanner({
 	// Hours behind morning / afternoon / whole day / regular staff, set by the manager.
 	const [shiftSlots, setShiftSlots] = useState(DEFAULT_SHIFT_SLOTS);
 	const [slotsDialogOpen, setSlotsDialogOpen] = useState(false);
+	const [excelDialogOpen, setExcelDialogOpen] = useState(false);
 	const [linkCopied, setLinkCopied] = useState(false);
 
 	const handleCopyLink = () => {
@@ -280,9 +285,7 @@ export default function WeeklyPlanner({
 					initial,
 					loadPlanner,
 				);
-				const sortedWeeks = weeks.toSorted((a, b) =>
-					a.year !== b.year ? a.year - b.year : a.week_number - b.week_number,
-				);
+				const sortedWeeks = weeks.toSorted(byDate);
 				setWeeks(sortedWeeks);
 				// Open on the week the link asked for, else the next week to plan.
 				const startWeek =
@@ -346,11 +349,11 @@ export default function WeeklyPlanner({
 	const markUnsaved = (weekId: string) =>
 		setUnsavedWeekIds((prev) => (prev.includes(weekId) ? prev : [...prev, weekId]));
 
-	/** Take in what the database now holds for this week, keeping other weeks' unsaved edits. */
-	const applySavedWeek = (weekId: string, fromDb: Shift[]) => {
+	/** Take in what the database now holds for these weeks, keeping other weeks' unsaved edits. */
+	const applySavedWeeks = (weekIds: string[], fromDb: Shift[]) => {
 		const unsavedDayKeys = new Set(
 			weeks
-				.filter((w) => w.id !== weekId && unsavedWeekIds.includes(w.id))
+				.filter((w) => !weekIds.includes(w.id) && unsavedWeekIds.includes(w.id))
 				.flatMap((w) => {
 					const monday = getWeekStartDate(w.week_number, w.year);
 					return [0, 1, 2, 3, 4, 5, 6].map((i) => format(addDays(monday, i), "yyyy-MM-dd"));
@@ -358,7 +361,7 @@ export default function WeeklyPlanner({
 		);
 		setAssignedShifts((prev) => mergeAfterSave(prev, fromDb, unsavedDayKeys));
 		setDbShifts(fromDb);
-		setUnsavedWeekIds((prev) => prev.filter((id) => id !== weekId));
+		setUnsavedWeekIds((prev) => prev.filter((id) => !weekIds.includes(id)));
 		// Its "Undo" only makes sense while the filled shifts are unsaved.
 		toast.dismiss(QUICK_FILL_TOAST);
 	};
@@ -415,6 +418,21 @@ export default function WeeklyPlanner({
 				hasAvailability: true,
 			})),
 
+		// Managers only when they work a shift themselves this week
+		...users
+			.filter(
+				(u) =>
+					u.role === "admin" &&
+					emailsWithShift.has(u.email) &&
+					!emailsWithAvailability.has(u.email),
+			)
+			.map((u) => ({
+				user: u,
+				days: {} as EmployeeRow["days"],
+				targetHours: null,
+				hasAvailability: true,
+			})),
+
 		// Students with availability for this week
 		...weekAvails
 			.map((a): EmployeeRow | null => {
@@ -440,8 +458,7 @@ export default function WeeklyPlanner({
 		...users
 			.filter(
 				(u) =>
-					u.role !== "fix" &&
-					u.role !== "admin" &&
+					u.role === "student" &&
 					!emailsWithAvailability.has(u.email) &&
 					isPlannable(u),
 			)
@@ -473,6 +490,9 @@ export default function WeeklyPlanner({
 
 	const fixEmails = new Set(users.filter((u) => u.role === "fix").map((u) => u.email));
 
+	// Everyone on the payroll of the shop itself, managers included; the rest is interim.
+	const neuhausEmails = new Set(users.filter((u) => u.role !== "student").map((u) => u.email));
+
 	const staffAtStoreOnDay = (storeId: number, dayKey: string) =>
 		new Set(
 			weekShifts
@@ -501,7 +521,7 @@ export default function WeeklyPlanner({
 	const nameHint = (u: User) => {
 		if ((nameCounts.get(nameOf(u).trim().toLowerCase()) ?? 0) < 2) return null;
 		// Staff added by hand have a made-up address, so their store says more.
-		if (u.email.endsWith("@employee.local")) {
+		if (!hasAccount(u)) {
 			return stores.find((s) => s.id === u.store_id)?.name ?? null;
 		}
 		return u.email.split("@")[0];
@@ -509,12 +529,12 @@ export default function WeeklyPlanner({
 
 	const neuhausHoursAtStore = (storeId: number) =>
 		weekShifts
-			.filter((s) => s.store_id === storeId && fixEmails.has(s.email))
+			.filter((s) => s.store_id === storeId && neuhausEmails.has(s.email))
 			.reduce((sum, s) => sum + s.hours, 0);
 
 	const interimHoursAtStore = (storeId: number) =>
 		weekShifts
-			.filter((s) => s.store_id === storeId && !fixEmails.has(s.email))
+			.filter((s) => s.store_id === storeId && !neuhausEmails.has(s.email))
 			.reduce((sum, s) => sum + s.hours, 0);
 
 	const absentHoursAtStore = (storeId: number) => {
@@ -565,8 +585,8 @@ export default function WeeklyPlanner({
 	const workedHours = (shifts: Shift[]) =>
 		shifts.reduce((sum, s) => sum + getShiftWorkedHours(s), 0);
 	const weekHours = {
-		neuhaus: workedHours(weekShifts.filter((s) => fixEmails.has(s.email))),
-		interim: workedHours(weekShifts.filter((s) => !fixEmails.has(s.email))),
+		neuhaus: workedHours(weekShifts.filter((s) => neuhausEmails.has(s.email))),
+		interim: workedHours(weekShifts.filter((s) => !neuhausEmails.has(s.email))),
 		total: workedHours(weekShifts),
 		absent: weekShifts.reduce((sum, s) => sum + getShiftAbsenceHours(s), 0),
 	};
@@ -693,7 +713,7 @@ export default function WeeklyPlanner({
 				publish,
 			);
 			setPublishedAt(currentWeekId, publishedAt);
-			applySavedWeek(currentWeekId, await getAllShifts());
+			applySavedWeeks([currentWeekId], await getAllShifts());
 
 			const people = `${changedPeople} ${changedPeople === 1 ? "person" : "people"}`;
 			if (!publishedAt) {
@@ -736,7 +756,7 @@ export default function WeeklyPlanner({
 		try {
 			if (existingDbShifts.length > 0 || isPublished) await clearWeekSchedule(currentWeekId);
 			setPublishedAt(currentWeekId, null);
-			applySavedWeek(currentWeekId, await getAllShifts());
+			applySavedWeeks([currentWeekId], await getAllShifts());
 			toast.success(`Cleared all shifts for ${currentWeek}`);
 		} catch {
 			toast.error("Could not clear shifts. Please try again.");
@@ -803,6 +823,16 @@ export default function WeeklyPlanner({
 		} finally {
 			setIsFilling(false);
 		}
+	};
+
+	/** The Excel import saved some weeks: show them, with the people and weeks it added. */
+	const handleExcelSaved = async (weekIds: string[]) => {
+		const fresh = await loadPlanner();
+		setWeeks(fresh.weeks.toSorted(byDate));
+		setUsers(fresh.users);
+		applySavedWeeks(weekIds, fresh.shifts);
+		// Nothing is saved when it failed: stay on the same week.
+		if (weekIds.length > 0) setCurrentWeekId(weekIds[0]);
 	};
 
 	const handleCopyLastWeek = () => {
@@ -1002,6 +1032,14 @@ export default function WeeklyPlanner({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent className="w-72" align="end">
+							<DropdownMenuItem onSelect={() => setExcelDialogOpen(true)} className="items-start gap-3">
+								<FileSpreadsheet className="mt-0.5 h-4 w-4" />
+								<div>
+									<p className="font-medium">Copy from Excel…</p>
+									<p className="text-xs text-muted-foreground">Take over weeks you already planned</p>
+								</div>
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
 							<DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
 								Only fills empty days. Nothing is saved yet.
 							</DropdownMenuLabel>
@@ -1147,6 +1185,22 @@ export default function WeeklyPlanner({
 							Choose a week from the dropdown above to start building the schedule.
 						</p>
 					</div>
+				</div>
+			)}
+
+			{/* A week without shifts may already be planned in the manager's own Excel */}
+			{currentWeek !== "null" && !isLoading && weekShifts.length === 0 && (
+				<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
+					<p className="text-sm">Already planned this week in Excel? Copy it instead of typing it again.</p>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => setExcelDialogOpen(true)}
+						disabled={isBusy}
+					>
+						<FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
+						Copy from Excel
+					</Button>
 				</div>
 			)}
 
@@ -1420,8 +1474,10 @@ export default function WeeklyPlanner({
 													className={cn(
 														"group border-b transition-colors hover:bg-muted/10",
 														rowBg,
-														entry.user.role === "fix" && "border-l-2 border-l-purple-400/50",
-														entry.hasAvailability === false && "opacity-50",
+														entry.user.role !== "student" && "border-l-2 border-l-purple-400/50",
+														entry.hasAvailability === false &&
+															!emailsWithShift.has(entry.user.email) &&
+															"opacity-50",
 													)}
 												>
 													{/* Employee name */}
@@ -1480,7 +1536,7 @@ export default function WeeklyPlanner({
 														const avail = dayInfo?.availability;
 														const availStyle = avail ? AVAILABILITY_STYLES[avail] : null;
 														const isUnavailable = !avail || avail === "not_available";
-														const isFix = entry.user.role === "fix";
+														const isFix = entry.user.role !== "student";
 														const shift = assignedShifts.find(
 															(s) => s.email === entry.user.email && s.shift_date === dayKey,
 														);
@@ -1554,19 +1610,10 @@ export default function WeeklyPlanner({
 																				className={cn(
 																					"text-xs font-bold uppercase tracking-wide px-1 py-0.5 rounded",
 																					shift.store_id != null && "mt-0.5",
-																					shift.absence_type === "sick" &&
-																						"bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
-																					shift.absence_type === "vacation" &&
-																						"bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-																					shift.absence_type === "recup" &&
-																						"bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+																					ABSENCES[shift.absence_type].badge,
 																				)}
 																			>
-																				{shift.absence_type === "sick"
-																					? "Sick"
-																					: shift.absence_type === "vacation"
-																						? "Vacances"
-																						: "Récup"}
+																				{ABSENCES[shift.absence_type].short}
 																				{getShiftAbsenceHours(shift) > 0 &&
 																					` ${fmt(getShiftAbsenceHours(shift))}`}
 																			</span>
@@ -1683,9 +1730,11 @@ export default function WeeklyPlanner({
 						{(
 							[
 								{ value: null, label: "None", activeClass: "bg-foreground text-background" },
-								{ value: "sick", label: "Sick", activeClass: "bg-rose-500 text-white" },
-								{ value: "vacation", label: "Vacation", activeClass: "bg-blue-500 text-white" },
-								{ value: "recup", label: "Recup", activeClass: "bg-amber-500 text-white" },
+								...ABSENCE_TYPES.map((value) => ({
+									value,
+									label: ABSENCES[value].label,
+									activeClass: ABSENCES[value].button,
+								})),
 							] as Array<{ value: AbsenceType | null; label: string; activeClass: string }>
 						).map(({ value, label, activeClass }) => (
 							<button
@@ -1760,7 +1809,7 @@ export default function WeeklyPlanner({
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
-											{SHIFT_TIME_OPTIONS.map((t) => (
+											{timeOptionsWith(shiftStart).map((t) => (
 												<SelectItem key={`s-${t}`} value={t}>
 													{t}
 												</SelectItem>
@@ -1775,7 +1824,7 @@ export default function WeeklyPlanner({
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
-											{SHIFT_TIME_OPTIONS.map((t) => (
+											{timeOptionsWith(shiftEnd).map((t) => (
 												<SelectItem key={`e-${t}`} value={t}>
 													{t}
 												</SelectItem>
@@ -1818,8 +1867,10 @@ export default function WeeklyPlanner({
 						<div className="space-y-3 py-1">
 							<p className="text-sm text-muted-foreground text-center">
 								Also mark{" "}
-								<span className="font-semibold text-foreground capitalize">{absenceType}</span> for
-								this day.
+								<span className="font-semibold text-foreground">
+									{ABSENCES[absenceType].label}
+								</span>{" "}
+								for this day.
 							</p>
 							<div className="space-y-1.5">
 								<label className="text-xs font-medium text-muted-foreground">
@@ -1873,6 +1924,19 @@ export default function WeeklyPlanner({
 					timeOptions={SHIFT_TIME_OPTIONS}
 					onSaved={setShiftSlots}
 					onClose={() => setSlotsDialogOpen(false)}
+				/>
+			)}
+
+			{/* ── Copy from Excel ────────────────────────────────────────────── */}
+			{excelDialogOpen && (
+				<ExcelImportDialog
+					stores={stores}
+					users={users}
+					weeks={weeks}
+					shifts={assignedShifts}
+					currentWeekId={currentWeekId}
+					onSaved={handleExcelSaved}
+					onClose={() => setExcelDialogOpen(false)}
 				/>
 			)}
 

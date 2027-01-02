@@ -11,7 +11,7 @@ import { initialOrFresh } from "@/lib/initial-data";
 import type { Availability, User, Week } from "@/types";
 import UserSkeleton from "@/components/user-skeleton";
 import WeeklyAvailabilityCard, { type StudentReply } from "@/components/weekly-availability-card";
-import { getWeekDateRangeWithYear, isoWeekId } from "@/help_functions";
+import { getWeekDateRangeWithYear, hasAccount, isoWeekId } from "@/help_functions";
 import { availabilityTable, toCsv, toPrintHtml } from "@/lib/availability-report";
 
 const nameOf = (user: User) => user.nickname || user.first_name;
@@ -35,7 +35,7 @@ export default function AvailabilityOverview({ initial }: { initial: Promise<Ove
     try {
       const { availability, users, weeks } = await load();
       setAvailabilityData(availability);
-      setStudents(users.filter((u) => u.allowed && u.role === "student"));
+      setStudents(users.filter((u) => u.allowed && u.role === "student" && hasAccount(u)));
       setWeeks(weeks);
       setStatus("ready");
       return true;
