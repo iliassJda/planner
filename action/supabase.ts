@@ -15,7 +15,7 @@ import {
 import { supabaseAdmin } from "@/utils/supabase/admin";
 import { formatInTimeZone } from "date-fns-tz";
 import { getCurrentUser, requireUser, requireAdmin } from "@/lib/auth-guards";
-import { startOfQuotaDay, nextQuotaReset, weeksFromNow } from "@/help_functions";
+import { QUOTA_TIME_ZONE, startOfQuotaDay, nextQuotaReset, weeksFromNow } from "@/help_functions";
 import {
   groupNotifications,
   isCurrent,
@@ -1444,13 +1444,17 @@ async function getIcalToken() {
 }
 
 /**
- * Gemini exposes no endpoint for remaining quota, so usage is counted here. The
- * limit is whatever the account's plan allows — override with GEMINI_DAILY_LIMIT
- * when the tier changes rather than editing this default.
+ * How many AI requests the manager gets per day, so nobody can run up the bill.
+ * With Claude that is our own choice and the day is Brussels'; on Google's free
+ * plan it is Google's limit, which counts Pacific days.
  */
-function dailyGenerationLimit(): number {
-  const parsed = Number(process.env.GEMINI_DAILY_LIMIT);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
+function aiDailyLimit(): { limit: number; timeZone: string } {
+  const claude = !!process.env.ANTHROPIC_API_KEY;
+  const parsed = Number(claude ? process.env.AI_DAILY_LIMIT : process.env.GEMINI_DAILY_LIMIT);
+  return {
+    limit: Number.isFinite(parsed) && parsed > 0 ? parsed : claude ? 30 : 20,
+    timeZone: claude ? "Europe/Brussels" : QUOTA_TIME_ZONE,
+  };
 }
 
 /** The hours behind each time slot; slots nobody has changed keep their default. */
@@ -1543,8 +1547,9 @@ async function getAiUsageToday(): Promise<{
   resetsAt: string;
 }> {
   await requireAdmin();
-  const limit = dailyGenerationLimit();
-  const since = startOfQuotaDay().toISOString();
+  const { limit, timeZone } = aiDailyLimit();
+  const since = startOfQuotaDay(new Date(), timeZone).toISOString();
+  const resetsAt = nextQuotaReset(new Date(), timeZone).toISOString();
 
   const { count, error } = await supabaseAdmin
     .from("ai_generation_log")
@@ -1553,7 +1558,7 @@ async function getAiUsageToday(): Promise<{
 
   if (error) {
     console.error("Could not read AI usage:", error.message);
-    return { used: 0, limit, remaining: limit, resetsAt: nextQuotaReset().toISOString() };
+    return { used: 0, limit, remaining: limit, resetsAt };
   }
 
   const used = count ?? 0;
@@ -1561,8 +1566,16 @@ async function getAiUsageToday(): Promise<{
     used,
     limit,
     remaining: Math.max(0, limit - used),
-    resetsAt: nextQuotaReset().toISOString(),
+    resetsAt,
   };
+}
+
+/** What to tell the manager once today's AI requests are used up, or null. */
+async function aiLimitProblem(): Promise<string | null> {
+  const { remaining, limit } = await getAiUsageToday();
+  return remaining > 0
+    ? null
+    : `Today's ${limit} AI requests are used up. You can still plan by hand or use Quick fill.`;
 }
 
 export {
@@ -1607,6 +1620,7 @@ export {
   saveShiftSlots,
   logAiGeneration,
   getAiUsageToday,
+  aiLimitProblem,
   getMyAvailabilityTemplate,
   saveAvailabilityTemplate,
 };
