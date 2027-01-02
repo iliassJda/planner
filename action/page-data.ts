@@ -1,6 +1,7 @@
 "use server";
 
 import {
+  getAiUsageToday,
   getAllAvailability,
   getAllShifts,
   getAllUsers,
@@ -42,15 +43,16 @@ export async function loadAdminDashboard() {
 
 export async function loadPlanner() {
   await requireAdmin();
-  const [weeks, availability, stores, users, shifts, slots] = await Promise.all([
+  const [weeks, availability, stores, users, shifts, slots, aiUsage] = await Promise.all([
     getAllWeeks(),
     getAllAvailability(),
     getStoresForApp(),
     getAllUsers(),
     getAllShifts(),
     getShiftSlots(),
+    getAiUsageToday(),
   ]);
-  return { weeks, availability, stores, users, shifts, slots };
+  return { weeks, availability, stores, users, shifts, slots, aiUsage };
 }
 
 export async function loadAvailabilityOverview() {

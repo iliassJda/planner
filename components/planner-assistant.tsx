@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { getAiUsageToday } from "@/action/supabase";
 import { understandRequest } from "@/action/planner-assistant";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +33,8 @@ type Props = {
 	/** Something else is running (saving, filling…). */
 	disabled: boolean;
 	isPlanning: boolean;
+	/** Today's AI requests, or null while that isn't known. */
+	usage: { remaining: number; limit: number } | null;
 	/** The suggestion for this week, or null when there is none. */
 	suggestion: { lines: ProposalLine[]; changes: number } | null;
 	nameOf: (email: string) => string;
@@ -41,6 +42,8 @@ type Props = {
 	formatHours: (hours: number) => string;
 	/** Someone's hours this week if the suggestion is applied. */
 	hoursThisWeek: (email: string) => number;
+	/** The AI was asked something, so there are fewer requests left. */
+	onAsked: () => void;
 	onRequests: (requests: AssistantRequest[]) => void;
 	onPlan: (startOver: boolean, text: string) => void;
 	onPick: (key: string, email: string) => void;
@@ -50,11 +53,11 @@ type Props = {
 
 /** The box above the planning where the manager writes what should change. */
 export function PlannerAssistant(props: Props) {
-	const { weekId, weekDayKeys, people, stores, examples, disabled, isPlanning, suggestion } = props;
+	const { weekId, weekDayKeys, people, stores, examples, disabled, isPlanning, usage, suggestion } =
+		props;
 	const [text, setText] = useState("");
 	const [isAsking, setIsAsking] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
-	const [requestsLeft, setRequestsLeft] = useState<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const isBusy = isAsking || isPlanning;
 
@@ -74,10 +77,7 @@ export function PlannerAssistant(props: Props) {
 			else if (result.answer.kind === "unclear") setMessage(result.answer.message);
 			else if (result.answer.kind === "plan") props.onPlan(result.answer.startOver, wish);
 			else props.onRequests(result.answer.requests);
-			// Only worth mentioning when it runs out, and never a reason to fail.
-			getAiUsageToday()
-				.then((usage) => setRequestsLeft(usage.remaining))
-				.catch(() => {});
+			props.onAsked();
 		} catch {
 			toast.error("The assistant didn't answer. Please try again.");
 		} finally {
@@ -94,9 +94,16 @@ export function PlannerAssistant(props: Props) {
 					ask();
 				}}
 			>
-				<label htmlFor="assistant-text" className="block text-sm font-semibold">
-					What do you want to change?
-				</label>
+				<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+					<label htmlFor="assistant-text" className="text-sm font-semibold">
+						What do you want to change?
+					</label>
+					{usage && (
+						<p className="text-xs tabular-nums text-muted-foreground">
+							{usage.remaining} of {usage.limit} AI requests left today
+						</p>
+					)}
+				</div>
 				<div className="flex flex-col gap-2 sm:flex-row">
 					<Input
 						id="assistant-text"
@@ -130,13 +137,6 @@ export function PlannerAssistant(props: Props) {
 						</Button>
 					))}
 				</div>
-				{requestsLeft != null && requestsLeft <= 5 && (
-					<p className="text-xs text-muted-foreground">
-						{requestsLeft === 0
-							? "No AI requests left today."
-							: `${requestsLeft} AI ${requestsLeft === 1 ? "request" : "requests"} left today.`}
-					</p>
-				)}
 			</form>
 
 			<div aria-live="polite">
