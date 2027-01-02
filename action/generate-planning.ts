@@ -9,10 +9,12 @@ import {
   SHIFT_SLOTS,
   SHIFT_SLOT_LABELS,
   sameWindow,
+  shiftFitsAvailability,
   startFitsAvailability,
   type ShiftSlots,
 } from "@/lib/shift-slots";
 import { requireAdmin } from "@/lib/auth-guards";
+import { balanceDays, balanceStores, usualStaff, wishesIn } from "@/lib/store-staffing";
 
 type TimetableEntry = {
   day_of_week: number; // 0 = Mon, 6 = Sun
@@ -51,28 +53,10 @@ type AiShift = Omit<GeneratedShift, "email"> & { person: number };
 /** The model knows people by number, so email addresses never leave the app. */
 type PersonNumber = (email: string) => number;
 
-/**
- * Mean number of people on shift per day, measured across 87 weeks of the
- * manager's own plannings (2025–2026).
- *
- * Approximate: roughly 22% of historical shifts had their store inferred from
- * weekly hour totals rather than read directly from the cell, so these carry more
- * uncertainty than the shift windows and weekday figures below, which involve no
- * inference. Update here if the manager corrects them.
- */
-const STORE_COVERAGE: Record<string, number> = {
-  "Galerie de la Reine": 7.2,
-  "Rue au Beurre": 3.1,
-  "Grand-Place": 3.1,
-  Madeleine: 2.0,
-  Atelier: 1.4,
-};
-const DEFAULT_COVERAGE = 2;
-
 const SYSTEM_PROMPT = `You are a staff scheduling assistant for Neuhaus chocolate shops in Brussels.
 
 Your job is to generate a weekly shift schedule. You will receive:
-- A list of stores with their IDs and typical daily headcount
+- A list of stores with their IDs and the usual number of people per weekday
 - A list of fix (permanent) employees, each with a personal timetable (days, times, store)
 - A list of student employees with their availability for each day and desired hours
 - The 7 date keys (Mon–Sun) for the week
@@ -108,14 +92,17 @@ Rules:
    - Student afternoon: 16:00–21:00 (by far the most common), 16:00–20:00, 17:00–21:00
    - Student whole day: 13:45–20:15, 10:45–19:15, 12:15–20:15
    - Fix staff: 09:30–17:30 (most common), 12:15–20:15, 13:15–21:15, 12:00–20:00, 09:30–18:00
-6. Coverage: each store below lists its measured average headcount per day — aim for
-   that level. Student demand peaks at the WEEKEND. Across two years, student shifts
-   by weekday were: Sun 703, Sat 659, Wed 407, Fri 405, Mon 380, Thu 361, Tue 335.
-   Staff Saturday and Sunday at least as heavily as Friday.
-   An open store can't be left empty: give every store someone on every day before
-   you put an extra person in a store that already has people that day. Before you
-   answer, count each store on each day and move students away from the fullest
-   stores to any store that has 0.
+6. Coverage: STORES lists the usual number of people per store for each weekday, counted
+   in the manager's own plannings. Aim for those numbers. They differ a lot per store:
+   the biggest store needs about three times as many people as the others.
+   Usually there are not enough people to reach all of them. Then first give every store
+   someone on every day, and after that fill the stores in proportion: a store that
+   usually has 6 people gets twice as many as a store that usually has 3.
+   Spread people over the days in the same way, following the totals per day. Student
+   shifts peak at the WEEKEND: across two years they were Sun 703, Sat 659, Wed 407,
+   Fri 405, Mon 380, Thu 361, Tue 335.
+   Roughly right is enough: do not count or correct per store and day. The app evens that
+   out afterwards. What matters most is that everyone gets their hours.
 7. Breaks — two conditions, both must hold for 30min to be deducted:
    (a) the shift starts BEFORE 16:00, and (b) it is longer than 5h gross.
    A shift starting at 16:00 or later NEVER has a break, however long it runs,
@@ -123,8 +110,7 @@ Rules:
    short. So: 09:30–17:30 = 7h30 net, 09:30–18:00 = 8h net, 16:00–22:00 = 6h net
    (no break), 16:00–21:00 = 5h net, 10:00–15:00 = 5h net.
    The "hours" field you return must be NET hours.
-8. Distribute students across stores fairly — avoid putting everyone in one store.
-   Use ONLY the store ids listed under STORES. Never invent an id, and never fall back
+8. Use ONLY the store ids listed under STORES. Never invent an id, and never fall back
    to some other store: if a store is not listed, it is not available this week.
 9. The manager's note takes priority over general rules when there's a conflict.
 
@@ -252,7 +238,7 @@ function formatPlanned(
     const hours = Math.max(0, limit - (totals.get(email) ?? 0));
     return `- person ${numberOf(email)}: ${hours > 0 ? `${hours}h` : "0h, give no more shifts"}`;
   });
-  // Without this the model piles everyone into the store with the highest headcount.
+  // Without this the model can't tell which stores and days still miss people.
   const headcount = stores.map((store) => {
     const days = weekDayKeys.map((day, i) => {
       const people = planned.filter((s) => s.store_id === store.id && s.shift_date === day);
@@ -269,7 +255,8 @@ second shift on a day listed above. Return [] if nothing is missing.
 PEOPLE PER STORE SO FAR:
 ${headcount.join("\n")}
 First give every store that has 0 people on a day someone for that day, in all stores.
-Then keep adding people where a store is furthest below its typical headcount, until
+Then keep adding people on the days and in the stores that are, in proportion, furthest
+below their usual number of people, until
 everyone's hours below are used up as far as their days allow. One person per store is
 the minimum, not the goal: a week where someone still has 4 hours or more left and a
 free day they can work is not finished.
@@ -281,9 +268,12 @@ ${left.join("\n")}
 `;
 }
 
-function formatStore(s: Store): string {
-  const coverage = STORE_COVERAGE[s.name] ?? DEFAULT_COVERAGE;
-  return `- ${s.name} (id: ${s.id}) — typically ~${coverage} people per day`;
+const perDay = (numbers: number[]) => DAY_NAMES.map((day, i) => `${day} ${numbers[i]}`).join(", ");
+
+function formatStores(stores: Store[]): string {
+  const lines = stores.map((s) => `- ${s.name} (id: ${s.id}), usual people: ${perDay(usualStaff(s))}`);
+  const totals = DAY_NAMES.map((_, i) => stores.reduce((sum, s) => sum + usualStaff(s)[i], 0));
+  return `${lines.join("\n")}\nAll stores together: ${perDay(totals)}`;
 }
 
 /**
@@ -423,7 +413,7 @@ export async function generatePlanning({
 
   const userMessage = `
 STORES:
-${schedulableStores.map(formatStore).join("\n")}
+${formatStores(schedulableStores)}
 
 FIX EMPLOYEES (permanent staff — follow timetable exactly):
 ${fixUsers.map((u) => formatFixUser(u, weekDayKeys, slots, numberOf)).join("\n")}
@@ -493,7 +483,36 @@ Generate the schedule now.`;
       error: backupReason,
     });
 
-    const shifts: Shift[] = kept.map((g, i) => ({
+    // The model is good at who can work when, but not at counting people per day and per
+    // store. Fixed rules do that, except where the manager's sentence already decides it.
+    const studentByEmail = new Map(studentAvailabilities.map((s) => [s.email, s]));
+    const wishes = wishesIn(
+      managerNote,
+      schedulableStores,
+      [...fixUsers, ...studentAvailabilities].map((p) => p.name),
+    );
+    const week = { stores: schedulableStores, weekDayKeys, planned };
+    const spread = wishes.keepDays
+      ? kept
+      : balanceDays(kept, {
+          ...week,
+          canWork: (s, day) => {
+            const availability = studentByEmail.get(s.email)?.days[day];
+            return shiftFitsAvailability(
+              availability as DayAvailability | undefined,
+              s.start_time.padStart(5, "0"),
+              s.end_time.padStart(5, "0"),
+              slots,
+            );
+          },
+        });
+    const placed = balanceStores(spread, {
+      ...week,
+      canMove: (s) =>
+        studentByEmail.has(s.email) && !wishes.keepStoresOn(weekDayKeys.indexOf(s.shift_date)),
+    });
+
+    const shifts: Shift[] = placed.map((g, i) => ({
       id: -(i + 1),
       email: g.email,
       shift_date: g.shift_date,

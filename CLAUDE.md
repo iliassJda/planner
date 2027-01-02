@@ -90,7 +90,7 @@ Key Supabase tables: `User`, `Week`, `Availability`, `shifts`, `store`, `notific
 
 ### AI Schedule Generation
 
-`action/generate-planning.ts` calls the AI with a structured prompt containing stores, fix employees, student availabilities, and an optional manager note. People are numbered in it: email addresses never go to the AI. It returns a JSON array of shifts which are validated against known store IDs before being saved. When the week already holds shifts they are kept: it only adds what is missing, within everyone's hours.
+`action/generate-planning.ts` calls the AI with a structured prompt containing stores, fix employees, student availabilities, and an optional manager note. People are numbered in it: email addresses never go to the AI. It returns a JSON array of shifts which are validated against known store IDs before being saved. When the week already holds shifts they are kept: it only adds what is missing, within everyone's hours. The AI decides who works when; `lib/store-staffing.ts` then evens out the days and chooses the students' stores, from the usual staff per store and weekday (counted in the manager's Excel plannings), unless the manager's sentence already decides it.
 
 **Assistant box** (`components/planner-assistant.tsx`, on the planner): the manager writes what should change. `action/planner-assistant.ts` lets the AI turn that sentence into requests (it gets names and stores, never emails or availability); `lib/planner-assistant.ts` decides by fixed rules who can take a shift. Students are suggested first; employees are only offered. Nothing changes until Apply, and then it is an unsaved edit like any other.
 

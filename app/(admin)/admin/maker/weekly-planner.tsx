@@ -509,6 +509,8 @@ export default function WeeklyPlanner({
 
 	// What the page shows: the planning, or how it would look with the suggestion.
 	const weekShifts = suggestion?.shifts ?? plannedShifts;
+	// An empty week has nothing to colour, also right after it was cleared.
+	const showColours = colorMode && weekShifts.length > 0;
 
 	// Whether the DB still holds rows for this week, independent of local (unsaved) edits.
 	const weekHasDbShifts = dbShifts.some((s) => weekDayKeys.includes(s.shift_date) && s.id > 0);
@@ -1134,9 +1136,10 @@ export default function WeeklyPlanner({
 						)}
 					</Button>
 					<Button
-						variant={colorMode ? "secondary" : "outline"}
+						variant={showColours ? "secondary" : "outline"}
 						size="sm"
 						onClick={() => setColorMode((v) => !v)}
+						disabled={weekShifts.length === 0}
 						title="Toggle store colours"
 						aria-label="Colours"
 					>
@@ -1318,7 +1321,7 @@ export default function WeeklyPlanner({
 						</thead>
 						<tbody>
 							{coverageRows.map(({ store, isOther, counts }) => {
-								const color = colorMode && !isOther ? getStoreColor(store.id) : null;
+								const color = showColours && !isOther ? getStoreColor(store.id) : null;
 								return (
 									<tr key={store.id} className="border-t">
 										<th
@@ -1381,7 +1384,7 @@ export default function WeeklyPlanner({
 						</thead>
 						<tbody>
 							{hoursRows.map(({ store, isOther, neuhaus, interim, total, absent }) => {
-								const color = colorMode && !isOther ? getStoreColor(store.id) : null;
+								const color = showColours && !isOther ? getStoreColor(store.id) : null;
 								return (
 									<tr key={store.id} className="border-t">
 										<th
@@ -1490,7 +1493,7 @@ export default function WeeklyPlanner({
 												title={store.name}
 											>
 												<div className="flex flex-col items-center gap-1">
-													{colorMode && color && (
+													{showColours && color && (
 														<span
 															className="h-3.5 w-3.5 rounded-full block shrink-0"
 															style={{
@@ -1626,7 +1629,7 @@ export default function WeeklyPlanner({
 															? stores.find((s) => s.id === shift.store_id)
 															: undefined;
 														const shiftColor =
-															shift && colorMode && shift.store_id
+															shift && showColours && shift.store_id
 																? getStoreColor(shift.store_id)
 																: null;
 
